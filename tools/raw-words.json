@@ -1,0 +1,985 @@
+{
+ "4a-u1": {
+  "book": "四年级上册",
+  "unit": 1,
+  "title": "I love sports",
+  "words": [
+   {
+    "w": "sport",
+    "zh": "n.体育运动"
+   },
+   {
+    "w": "jump",
+    "zh": "v.跳"
+   },
+   {
+    "w": "high",
+    "zh": "adv.高高地"
+   },
+   {
+    "w": "far",
+    "zh": "adv.远"
+   },
+   {
+    "w": "ping-pong",
+    "zh": "n.乒乓球运动"
+   },
+   {
+    "w": "volleyball",
+    "zh": "n.排球（运动）"
+   },
+   {
+    "w": "across",
+    "zh": "prep.从一边到另一边；穿过，越过"
+   },
+   {
+    "w": "hope",
+    "zh": "n.希望"
+   },
+   {
+    "w": "lose",
+    "zh": "v.失去"
+   },
+   {
+    "w": "because",
+    "zh": "conj.因为"
+   },
+   {
+    "w": "cancer",
+    "zh": "n.癌（症）"
+   },
+   {
+    "w": "other",
+    "zh": "adj.别的，另外的，其他的"
+   },
+   {
+    "w": "money",
+    "zh": "n.钱"
+   },
+   {
+    "w": "hard",
+    "zh": "adj.困难的"
+   },
+   {
+    "w": "kind",
+    "zh": "adj.亲切的；友好的；善良的"
+   },
+   {
+    "w": "keep",
+    "zh": "v.持续；继续"
+   },
+   {
+    "w": "month",
+    "zh": "n.一个月"
+   },
+   {
+    "w": "ill",
+    "zh": "adj.生病的"
+   },
+   {
+    "w": "anymore",
+    "zh": "adv.（不）再"
+   },
+   {
+    "w": "year",
+    "zh": "n.年；年度"
+   },
+   {
+    "w": "remember",
+    "zh": "v.纪念；记住"
+   },
+   {
+    "w": "fail",
+    "zh": "v.失败"
+   },
+   {
+    "w": "give",
+    "zh": "v.给予"
+   },
+   {
+    "w": "never",
+    "zh": "adv.决不，永不"
+   },
+   {
+    "w": "try",
+    "zh": "v.努力；尝试"
+   },
+   {
+    "w": "try",
+    "zh": "尝试"
+   },
+   {
+    "w": "star",
+    "zh": "n.明星，最出色者"
+   },
+   {
+    "w": "ability",
+    "zh": "n.才能；能力"
+   },
+   {
+    "w": "player",
+    "zh": "n.运动员，选手，球员"
+   }
+  ],
+  "phrases": [
+   {
+    "w": "because of",
+    "zh": "因为，由于"
+   },
+   {
+    "w": "sb",
+    "zh": "某物"
+   },
+   {
+    "w": "because of sb",
+    "zh": "某事"
+   },
+   {
+    "w": "give up",
+    "zh": "放弃"
+   },
+   {
+    "w": "your best",
+    "zh": "你最大的努力"
+   },
+   {
+    "w": "try your best",
+    "zh": "尽最大努力"
+   }
+  ]
+ },
+ "4a-u2": {
+  "book": "四年级上册",
+  "unit": 2,
+  "title": "Helping at home",
+  "words": [
+   {
+    "w": "phew",
+    "zh": "interj.啊，哟，唉"
+   },
+   {
+    "w": "wash",
+    "zh": "v.洗"
+   },
+   {
+    "w": "dish",
+    "zh": "n.盘子，碟子"
+   },
+   {
+    "w": "feed",
+    "zh": "v.喂养，给……食物"
+   },
+   {
+    "w": "sweep",
+    "zh": "v.扫，打扫，清扫"
+   },
+   {
+    "w": "floor",
+    "zh": "n.地板，地面"
+   },
+   {
+    "w": "rubbish",
+    "zh": "n.垃圾"
+   },
+   {
+    "w": "chore",
+    "zh": "n.家庭杂务"
+   },
+   {
+    "w": "Mr",
+    "zh": "先生"
+   },
+   {
+    "w": "may",
+    "zh": "v.可以（表示允许某人做某事）"
+   },
+   {
+    "w": "outside",
+    "zh": "adv.在室外，在外面"
+   },
+   {
+    "w": "tidy",
+    "zh": "整理，收拾；整洁的，整齐的"
+   },
+   {
+    "w": "easy",
+    "zh": "adj.容易的"
+   },
+   {
+    "w": "clean",
+    "zh": "v.（把……）弄干净，（使）清洁"
+   },
+   {
+    "w": "woof",
+    "zh": "interj.汪汪（形容狗吠声）"
+   },
+   {
+    "w": "job",
+    "zh": "n.任务，事情"
+   },
+   {
+    "w": "dirty",
+    "zh": "adj.脏的"
+   },
+   {
+    "w": "desk",
+    "zh": "n.书桌，写字台"
+   },
+   {
+    "w": "wall",
+    "zh": "n.墙"
+   },
+   {
+    "w": "again",
+    "zh": "adv.又，再一次"
+   },
+   {
+    "w": "also",
+    "zh": "adv.除此之外，还"
+   },
+   {
+    "w": "sunshine",
+    "zh": "n.阳光"
+   },
+   {
+    "w": "must",
+    "zh": "v.应该"
+   },
+   {
+    "w": "sometimes",
+    "zh": "adv.有时"
+   },
+   {
+    "w": "feel",
+    "zh": "v.感受到，觉得"
+   },
+   {
+    "w": "tired",
+    "zh": "adj.疲惫的，累的"
+   },
+   {
+    "w": "helpful",
+    "zh": "adj.乐于助人的"
+   },
+   {
+    "w": "warm",
+    "zh": "v.（使）温暖起来"
+   },
+   {
+    "w": "house",
+    "zh": "n.房屋，房子"
+   },
+   {
+    "w": "water",
+    "zh": "v.给……浇水"
+   },
+   {
+    "w": "yard",
+    "zh": "n.庭院"
+   },
+   {
+    "w": "helper",
+    "zh": "n.帮手；助手"
+   },
+   {
+    "w": "pick",
+    "zh": "v.采，摘"
+   },
+   {
+    "w": "pig",
+    "zh": "n.猪"
+   },
+   {
+    "w": "cow",
+    "zh": "n.奶牛"
+   },
+   {
+    "w": "cut",
+    "zh": "v.修剪"
+   },
+   {
+    "w": "grass",
+    "zh": "n.草地；草，青草"
+   }
+  ],
+  "phrases": [
+   {
+    "w": "to-do list",
+    "zh": "待办清单"
+   },
+   {
+    "w": "Good job",
+    "zh": "干得好！真不错！"
+   },
+   {
+    "w": "warm up",
+    "zh": "（使）变暖"
+   }
+  ]
+ },
+ "4a-u3": {
+  "book": "四年级上册",
+  "unit": 3,
+  "title": "What's the weather like?",
+  "words": [
+   {
+    "w": "weather",
+    "zh": "n.天气"
+   },
+   {
+    "w": "sunny",
+    "zh": "adj.阳光充足的"
+   },
+   {
+    "w": "cloud",
+    "zh": "n.云"
+   },
+   {
+    "w": "by",
+    "zh": "prep.经过"
+   },
+   {
+    "w": "cloudy",
+    "zh": "adj.多云的，阴天的"
+   },
+   {
+    "w": "wind",
+    "zh": "n.风"
+   },
+   {
+    "w": "blow",
+    "zh": "v.吹，刮"
+   },
+   {
+    "w": "windy",
+    "zh": "adj.风大的；多风的"
+   },
+   {
+    "w": "rain",
+    "zh": "n.雨"
+   },
+   {
+    "w": "rainy",
+    "zh": "adj.多雨的"
+   },
+   {
+    "w": "snow",
+    "zh": "n.雪"
+   },
+   {
+    "w": "any",
+    "zh": "任何一个"
+   },
+   {
+    "w": "cold",
+    "zh": "adj.冷的, 寒冷的"
+   },
+   {
+    "w": "or",
+    "zh": "conj.或者"
+   },
+   {
+    "w": "enjoy",
+    "zh": "v.享受……的乐趣"
+   },
+   {
+    "w": "diary",
+    "zh": "n.日记"
+   },
+   {
+    "w": "teacher",
+    "zh": "n.教师, 老师"
+   },
+   {
+    "w": "taste",
+    "zh": "v.有……的味道"
+   },
+   {
+    "w": "real",
+    "zh": "adj.真的, 真正的"
+   },
+   {
+    "w": "later",
+    "zh": "adv.之后"
+   },
+   {
+    "w": "December",
+    "zh": "n.十二月"
+   },
+   {
+    "w": "coat",
+    "zh": "n.外套"
+   },
+   {
+    "w": "turn",
+    "zh": "v.转身; 转动"
+   },
+   {
+    "w": "TV",
+    "zh": "n.电视"
+   },
+   {
+    "w": "report",
+    "zh": "v.报道"
+   }
+  ],
+  "phrases": [
+   {
+    "w": "ice cream",
+    "zh": "冰激凌, 雪糕"
+   },
+   {
+    "w": "turn on",
+    "zh": "打开"
+   }
+  ]
+ },
+ "4a-u4": {
+  "book": "四年级上册",
+  "unit": 4,
+  "title": "Wonderful seasons",
+  "words": [
+   {
+    "w": "wonderful",
+    "zh": "adj.令人惊叹的, 奇妙的"
+   },
+   {
+    "w": "season",
+    "zh": "n.季节"
+   },
+   {
+    "w": "spring",
+    "zh": "n.春天, 春季"
+   },
+   {
+    "w": "summer",
+    "zh": "n.夏天, 夏季"
+   },
+   {
+    "w": "autumn",
+    "zh": "n.秋天, 秋季"
+   },
+   {
+    "w": "winter",
+    "zh": "n.冬天, 冬季"
+   },
+   {
+    "w": "favourite",
+    "zh": "adj.最喜欢的"
+   },
+   {
+    "w": "birthday",
+    "zh": "n.生日"
+   },
+   {
+    "w": "fly",
+    "zh": "v.放飞"
+   },
+   {
+    "w": "happen",
+    "zh": "v.发生"
+   },
+   {
+    "w": "snowstorm",
+    "zh": "n.雪暴, 暴风雪"
+   },
+   {
+    "w": "wait",
+    "zh": "v.等, 等候"
+   },
+   {
+    "w": "beach",
+    "zh": "n.海滩, 沙滩"
+   },
+   {
+    "w": "sea",
+    "zh": "n.海, 海洋"
+   },
+   {
+    "w": "equator",
+    "zh": "n.赤道"
+   },
+   {
+    "w": "round",
+    "zh": "adv.循环地, 周而复始地"
+   },
+   {
+    "w": "quite",
+    "zh": "adv.非常, 十分"
+   },
+   {
+    "w": "join",
+    "zh": "v.参与, 加入"
+   }
+  ],
+  "phrases": [
+   {
+    "w": "all year round",
+    "zh": "全年"
+   }
+  ]
+ },
+ "4a-u5": {
+  "book": "四年级上册",
+  "unit": 5,
+  "title": "Let's go!",
+  "words": [
+   {
+    "w": "bus",
+    "zh": "n.公交车, 公共汽车"
+   },
+   {
+    "w": "car",
+    "zh": "n.汽车"
+   },
+   {
+    "w": "train",
+    "zh": "n.火车, 列车"
+   },
+   {
+    "w": "city",
+    "zh": "n.城市"
+   },
+   {
+    "w": "town",
+    "zh": "n.镇, 城镇"
+   },
+   {
+    "w": "ship",
+    "zh": "n.大船"
+   },
+   {
+    "w": "plane",
+    "zh": "n.飞机"
+   },
+   {
+    "w": "sky",
+    "zh": "n.天，天空"
+   },
+   {
+    "w": "place",
+    "zh": "n.地方，地点"
+   },
+   {
+    "w": "near",
+    "zh": "adj.（距离）近的"
+   },
+   {
+    "w": "travel",
+    "zh": "n.旅行"
+   },
+   {
+    "w": "way",
+    "zh": "n.方式"
+   },
+   {
+    "w": "picnic",
+    "zh": "n.野餐"
+   },
+   {
+    "w": "minute",
+    "zh": "n.分钟"
+   },
+   {
+    "w": "wear",
+    "zh": "v.穿；戴"
+   },
+   {
+    "w": "live",
+    "zh": "v.住，居住"
+   },
+   {
+    "w": "away",
+    "zh": "adv.离开，相距"
+   },
+   {
+    "w": "truck",
+    "zh": "n.货车，卡车"
+   },
+   {
+    "w": "bamboo",
+    "zh": "n.竹，竹子"
+   },
+   {
+    "w": "bike",
+    "zh": "n.自行车"
+   },
+   {
+    "w": "ring",
+    "zh": "v.（钟、铃）鸣响"
+   },
+   {
+    "w": "beep",
+    "zh": "v.（使）（汽车喇叭）鸣响"
+   },
+   {
+    "w": "subway",
+    "zh": "n.地铁"
+   },
+   {
+    "w": "whoosh",
+    "zh": "v.（呼呼地）飞快移动"
+   },
+   {
+    "w": "tram",
+    "zh": "n.有轨电车"
+   },
+   {
+    "w": "chug",
+    "zh": "v.（汽车、火车等）突突地缓慢前进"
+   }
+  ],
+  "phrases": []
+ },
+ "4a-u6": {
+  "book": "四年级上册",
+  "unit": 6,
+  "title": "Find your way",
+  "words": [],
+  "phrases": []
+ },
+ "4b-u1": {
+  "book": "四年级下册",
+  "unit": 1,
+  "title": "People at work",
+  "words": [
+   {
+    "w": "doctor",
+    "zh": "n.医生，大夫"
+   },
+   {
+    "w": "fireman",
+    "zh": "n.消防队员"
+   },
+   {
+    "w": "farmer",
+    "zh": "n.农民；农场主；养殖场主"
+   },
+   {
+    "w": "cook",
+    "zh": "n.厨师，炊事员"
+   },
+   {
+    "w": "police",
+    "zh": "n.警察"
+   },
+   {
+    "w": "station",
+    "zh": "n.所；站；台；局"
+   },
+   {
+    "w": "often",
+    "zh": "adv.经常，时常，多次"
+   },
+   {
+    "w": "field",
+    "zh": "n.田地，田野"
+   },
+   {
+    "w": "painter",
+    "zh": "n.画家"
+   },
+   {
+    "w": "use",
+    "zh": "v.用，使用"
+   },
+   {
+    "w": "brush",
+    "zh": "n.刷子；毛刷"
+   },
+   {
+    "w": "scientist",
+    "zh": "n.科学家"
+   },
+   {
+    "w": "writer",
+    "zh": "n.作家；作者"
+   },
+   {
+    "w": "worker",
+    "zh": "n.工人"
+   },
+   {
+    "w": "aunt",
+    "zh": "n.姑母；姨母"
+   },
+   {
+    "w": "night",
+    "zh": "n.夜晚，夜间"
+   },
+   {
+    "w": "owl",
+    "zh": "n.猫头鹰"
+   },
+   {
+    "w": "driver",
+    "zh": "n.司机，驾驶员"
+   },
+   {
+    "w": "taxi",
+    "zh": "n.出租车，计程车"
+   },
+   {
+    "w": "safe",
+    "zh": "adj.安全的，没有危险的"
+   },
+   {
+    "w": "nurse",
+    "zh": "n.护士"
+   },
+   {
+    "w": "light",
+    "zh": "v.照亮"
+   },
+   {
+    "w": "uncle",
+    "zh": "n.叔叔，伯伯"
+   },
+   {
+    "w": "bake",
+    "zh": "v.烘，烤，焙"
+   },
+   {
+    "w": "bee",
+    "zh": "n.蜜蜂"
+   },
+   {
+    "w": "same",
+    "zh": "adj.相同的，完全相同的，一模一样的"
+   },
+   {
+    "w": "sound",
+    "zh": "n.声，声音"
+   },
+   {
+    "w": "postman",
+    "zh": "n.邮递员"
+   },
+   {
+    "w": "life",
+    "zh": "n.生活"
+   },
+   {
+    "w": "mountain",
+    "zh": "n.高山"
+   }
+  ],
+  "phrases": [
+   {
+    "w": "police officer",
+    "zh": "警察，警官"
+   },
+   {
+    "w": "police station",
+    "zh": "警察（分）局，派出所"
+   },
+   {
+    "w": "night owl",
+    "zh": "夜猫子，喜欢熬夜的人"
+   }
+  ]
+ },
+ "4b-u2": {
+  "book": "四年级下册",
+  "unit": 2,
+  "title": "How do you feel today?",
+  "words": [],
+  "phrases": []
+ },
+ "4b-u3": {
+  "book": "四年级下册",
+  "unit": 3,
+  "title": "Everyone's got talent!",
+  "words": [
+   {
+    "w": "talent",
+    "zh": "n.天资，天赋，才能"
+   },
+   {
+    "w": "act",
+    "zh": "v.演出；扮演"
+   },
+   {
+    "w": "magic",
+    "zh": "n.魔术，戏法"
+   },
+   {
+    "w": "shine",
+    "zh": "v.表现突出，出众"
+   },
+   {
+    "w": "puzzle",
+    "zh": "n.拼图游戏"
+   },
+   {
+    "w": "dancer",
+    "zh": "n.舞蹈演员"
+   },
+   {
+    "w": "win",
+    "zh": "v.获胜，赢"
+   },
+   {
+    "w": "just",
+    "zh": "adv.就，只是"
+   },
+   {
+    "w": "boy",
+    "zh": "n.男孩；儿子"
+   },
+   {
+    "w": "slowly",
+    "zh": "adv.缓慢地，慢慢地"
+   }
+  ],
+  "phrases": []
+ },
+ "4b-u4": {
+  "book": "四年级下册",
+  "unit": 4,
+  "title": "Plant life",
+  "words": [
+   {
+    "w": "seed",
+    "zh": "n.种子,籽"
+   },
+   {
+    "w": "earth",
+    "zh": "n.泥土,土壤"
+   },
+   {
+    "w": "root",
+    "zh": "n.根"
+   },
+   {
+    "w": "stem",
+    "zh": "n.(植物的)茎,梗,柄"
+   },
+   {
+    "w": "thin",
+    "zh": "adj.细的"
+   },
+   {
+    "w": "leaf",
+    "zh": "n.叶,叶子"
+   },
+   {
+    "w": "dig",
+    "zh": "v.挖,掘"
+   },
+   {
+    "w": "sunflower",
+    "zh": "n.向日葵"
+   },
+   {
+    "w": "plant",
+    "zh": "v.种植,栽种；播(种)"
+   },
+   {
+    "w": "dream",
+    "zh": "n.梦想,愿望,理想"
+   },
+   {
+    "w": "sleep",
+    "zh": "v.睡,睡觉"
+   },
+   {
+    "w": "will",
+    "zh": "v.将,会,要"
+   },
+   {
+    "w": "true",
+    "zh": "adj.真的,真实的"
+   },
+   {
+    "w": "paper",
+    "zh": "n.纸"
+   }
+  ],
+  "phrases": [
+   {
+    "w": "come true",
+    "zh": "实现"
+   }
+  ]
+ },
+ "4b-u5": {
+  "book": "四年级下册",
+  "unit": 5,
+  "title": "School activities",
+  "words": [],
+  "phrases": []
+ },
+ "4b-u6": {
+  "book": "四年级下册",
+  "unit": 6,
+  "title": "Cool clothes",
+  "words": [
+   {
+    "w": "T-shirt",
+    "zh": "n.T恤(衫)"
+   },
+   {
+    "w": "skirt",
+    "zh": "n.半身裙,裙子"
+   },
+   {
+    "w": "shorts",
+    "zh": "n.短裤"
+   },
+   {
+    "w": "shirt",
+    "zh": "n.衬衫"
+   },
+   {
+    "w": "trousers",
+    "zh": "n.裤子"
+   },
+   {
+    "w": "scarf",
+    "zh": "n.围巾"
+   },
+   {
+    "w": "sweater",
+    "zh": "n.毛线衣,羊毛衫,针织衫"
+   },
+   {
+    "w": "dress",
+    "zh": "n.连衣裙"
+   },
+   {
+    "w": "party",
+    "zh": "n.聚会,宴会"
+   },
+   {
+    "w": "dressmaker",
+    "zh": "n.裁缝"
+   },
+   {
+    "w": "wrong",
+    "zh": "adj.不正确的,错误的"
+   },
+   {
+    "w": "clever",
+    "zh": "adj.聪明的"
+   },
+   {
+    "w": "whale",
+    "zh": "n.鲸"
+   },
+   {
+    "w": "Mr",
+    "zh": "先生"
+   },
+   {
+    "w": "uniform",
+    "zh": "n.制服"
+   },
+   {
+    "w": "robe",
+    "zh": "n.长袍"
+   }
+  ],
+  "phrases": []
+ }
+}
