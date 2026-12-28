@@ -14,6 +14,10 @@
   var SKIN_MAP = {};
   SKINS.forEach(function (s) { SKIN_MAP[s.id] = s; });
 
+  /* 意外掉线后的重连退避序列（毫秒），最多 4 次 */
+  var RECONNECT_DELAYS = [1000, 2000, 4000, 6000];
+  var PING_INTERVAL_MS = 5000;
+
   var ws = null;
   var listeners = [];
   var pending = {};
@@ -22,6 +26,13 @@
   var exploreBuf = [];
   var exploreTimer = 0;
   var intentionalClose = false;
+  var session = null;
+  var reconnectTimer = 0;
+  var reconnectAttempt = 0;
+  var reconnectSock = null;
+  var reconnectGen = 0;
+  var dropNotified = false;
+  var pingTimer = 0;
 
   var Net = {
     SKINS: SKINS,
@@ -29,7 +40,11 @@
     connected: false,
     connecting: false,
     selfId: null,
-    room: null
+    room: null,
+    pingMs: null,
+    reconnecting: false,
+    serverOffsetMs: 0,
+    reconnectToken: null
   };
 
   function defaultWsUrl() {
@@ -90,6 +105,246 @@
     return u;
   }
 
+  /* ---------- 会话、RTT 与重连状态 ---------- */
+
+  function saveSession() {
+    if (!Net.room || !Net.selfId || !Net.reconnectToken || !Net.serverUrl) return;
+    session = {
+      code: Net.room.code,
+      selfId: Net.selfId,
+      token: Net.reconnectToken,
+      serverUrl: Net.serverUrl
+    };
+  }
+
+  function clearSession() {
+    session = null;
+    Net.reconnectToken = null;
+  }
+
+  function cancelReconnect() {
+    reconnectGen++;
+    if (reconnectTimer) {
+      try { clearTimeout(reconnectTimer); } catch (e) { /* 忽略 */ }
+      reconnectTimer = 0;
+    }
+    if (reconnectSock) {
+      var stray = reconnectSock;
+      reconnectSock = null;
+      stray.onopen = null;
+      stray.onmessage = null;
+      stray.onerror = null;
+      stray.onclose = null;
+      try { stray.close(); } catch (e) { /* 忽略 */ }
+    }
+    reconnectAttempt = 0;
+    Net.reconnecting = false;
+  }
+
+  function stopPing() {
+    if (!pingTimer) return;
+    try { clearInterval(pingTimer); } catch (e) { /* 忽略 */ }
+    pingTimer = 0;
+  }
+
+  function startPing() {
+    stopPing();
+    if (typeof setInterval !== 'function') return;
+    pingTimer = setInterval(function () {
+      if (!ws || ws.readyState !== 1) return;
+      Net.send({ type: 'ping_rtt', t: Date.now() });
+    }, PING_INTERVAL_MS);
+  }
+
+  function handleMessage(msg) {
+    if (msg.type === 'room_joined') {
+      Net.selfId = msg.selfId;
+      Net.room = msg.room;
+      if (msg.reconnectToken) Net.reconnectToken = msg.reconnectToken;
+      if (typeof msg.serverNow === 'number') Net.serverOffsetMs = msg.serverNow - Date.now();
+      saveSession();
+    } else if (msg.type === 'room_state' || msg.type === 'game_start') {
+      if (msg.room) Net.room = msg.room;
+      if (typeof msg.serverNow === 'number') Net.serverOffsetMs = msg.serverNow - Date.now();
+      saveSession();
+    } else if (msg.type === 'pong_rtt') {
+      Net.pingMs = Math.max(0, Date.now() - (Number(msg.t) || 0));
+    } else if (msg.type === 'kicked') {
+      dropNotified = true;
+      cancelReconnect();
+      clearSession();
+      Net.room = null;
+      Net.selfId = null;
+    }
+
+    if (msg.reqId && pending[msg.reqId]) {
+      var p = pending[msg.reqId];
+      delete pending[msg.reqId];
+      clearTimeout(p.timer);
+      p.resolve(msg);
+    }
+    emit(msg);
+    if (msg.type === 'pong_rtt') emit({ type: '_rtt', ms: Net.pingMs });
+    else if (msg.type === 'kicked') emit({ type: '_disconnected', wasInRoom: true });
+  }
+
+  function failReconnect() {
+    cancelReconnect();
+    clearSession();
+    stopPing();
+    Net.connected = false;
+    Net.connecting = false;
+    Net.room = null;
+    Net.selfId = null;
+    emit({ type: '_disconnected', wasInRoom: true });
+  }
+
+  function scheduleReconnect(saved) {
+    if (reconnectAttempt >= RECONNECT_DELAYS.length) {
+      failReconnect();
+      return;
+    }
+    var attempt = reconnectAttempt + 1;
+    var gen = reconnectGen;
+    reconnectAttempt = attempt;
+    emit({ type: '_reconnecting', attempt: attempt, maxAttempts: RECONNECT_DELAYS.length });
+    reconnectTimer = setTimeout(function () {
+      reconnectTimer = 0;
+      if (gen !== reconnectGen) return;
+      attemptReconnect(saved);
+    }, RECONNECT_DELAYS[attempt - 1]);
+  }
+
+  function startReconnect(saved) {
+    if (Net.reconnecting) return;
+    Net.reconnecting = true;
+    reconnectAttempt = 0;
+    scheduleReconnect(saved);
+  }
+
+  function attemptReconnect(saved) {
+    var gen = reconnectGen;
+    var sock;
+    try {
+      sock = new WebSocket(saved.serverUrl);
+    } catch (e) {
+      scheduleReconnect(saved);
+      return;
+    }
+    if (gen !== reconnectGen) {
+      try { sock.close(); } catch (e2) { /* 忽略 */ }
+      return;
+    }
+    reconnectSock = sock;
+    var done = false;
+    var guard = setTimeout(function () {
+      if (done || gen !== reconnectGen) return;
+      done = true;
+      if (reconnectSock === sock) reconnectSock = null;
+      unbind();
+      try { sock.close(); } catch (e) { /* 忽略 */ }
+      scheduleReconnect(saved);
+    }, 5000);
+
+    function unbind() {
+      clearTimeout(guard);
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
+    }
+
+    sock.onopen = function () {
+      if (done || gen !== reconnectGen) return;
+      try {
+        sock.send(JSON.stringify({
+          type: 'reconnect_room',
+          code: saved.code,
+          playerId: saved.selfId,
+          token: saved.token
+        }));
+      } catch (e) { /* 交给 onclose 继续退避重试 */ }
+    };
+
+    sock.onmessage = function (ev) {
+      if (done || gen !== reconnectGen) return;
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'room_joined') {
+        done = true;
+        clearTimeout(guard);
+        if (reconnectSock === sock) reconnectSock = null;
+        ws = sock;
+        Net.serverUrl = saved.serverUrl;
+        Net.connected = true;
+        Net.connecting = false;
+        intentionalClose = false;
+        bindMainHandlers(sock);
+        cancelReconnect();
+        handleMessage(msg);
+        startPing();
+        emit({ type: '_reconnected', room: Net.room });
+        return;
+      }
+      if ((msg.type === 'error' && msg.code === 'reconnect_failed') || msg.type === 'kicked') {
+        done = true;
+        if (reconnectSock === sock) reconnectSock = null;
+        unbind();
+        try { sock.close(); } catch (e) { /* 忽略 */ }
+        failReconnect();
+      }
+    };
+
+    sock.onerror = function () { /* 统一由 onclose 处理 */ };
+
+    sock.onclose = function () {
+      if (done || gen !== reconnectGen) return;
+      done = true;
+      if (reconnectSock === sock) reconnectSock = null;
+      unbind();
+      scheduleReconnect(saved);
+    };
+  }
+
+  function onMainClose() {
+    var wasInRoom = !!Net.room;
+    var wasIntentional = intentionalClose;
+    var saved = session;
+    var suppress = dropNotified;
+    dropNotified = false;
+    ws = null;
+    Net.connected = false;
+    Net.connecting = false;
+    Net.room = null;
+    Net.selfId = null;
+    stopPing();
+    clearTimeout(exploreTimer);
+    exploreTimer = 0;
+    exploreBuf = [];
+    rejectAllPending('disconnected');
+    if (!wasIntentional && wasInRoom && saved && !Net.reconnecting) {
+      startReconnect(saved);
+      return;
+    }
+    if (!wasIntentional && !suppress) emit({ type: '_disconnected', wasInRoom: wasInRoom });
+  }
+
+  function bindMainHandlers(sock) {
+    sock.onmessage = function (ev) {
+      if (sock !== ws) return;
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg || typeof msg !== 'object') return;
+      handleMessage(msg);
+    };
+    sock.onerror = function () { /* 关闭流程由 onclose 负责 */ };
+    sock.onclose = function () {
+      if (sock !== ws) return;
+      onMainClose();
+    };
+  }
+
   Net.defaultWsUrl = defaultWsUrl;
   Net.loadProfile = loadProfile;
   Net.saveProfile = saveProfile;
@@ -123,6 +378,9 @@
       return m ? m[1].toUpperCase() : '';
     } catch (e) { return ''; }
   };
+
+  Net.getPingMs = function () { return Net.pingMs; };
+  Net.serverNow = function () { return Date.now() + (Net.serverOffsetMs || 0); };
 
   Net.connect = function (customUrl) {
     var url = resolveWsUrl(customUrl);
@@ -159,6 +417,7 @@
         clearTimeout(timer);
         Net.connected = true;
         Net.connecting = false;
+        startPing();
         if (!settled) { settled = true; resolve(true); }
         emit({ type: '_connected', url: url });
       };
@@ -168,21 +427,7 @@
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         if (!msg || typeof msg !== 'object') return;
-
-        if (msg.type === 'room_joined') {
-          Net.selfId = msg.selfId;
-          Net.room = msg.room;
-        } else if (msg.type === 'room_state' || msg.type === 'game_start') {
-          if (msg.room) Net.room = msg.room;
-        }
-
-        if (msg.reqId && pending[msg.reqId]) {
-          var p = pending[msg.reqId];
-          delete pending[msg.reqId];
-          clearTimeout(p.timer);
-          p.resolve(msg);
-        }
-        emit(msg);
+        handleMessage(msg);
       };
 
       sock.onerror = function () {
@@ -198,28 +443,22 @@
       sock.onclose = function () {
         if (sock !== ws) return;
         clearTimeout(timer);
-        var wasInRoom = !!Net.room;
-        var wasIntentional = intentionalClose;
-        ws = null;
-        Net.connected = false;
-        Net.connecting = false;
-        Net.room = null;
-        Net.selfId = null;
-        clearTimeout(exploreTimer);
-        exploreBuf = [];
-        rejectAllPending('disconnected');
         if (!settled) {
           settled = true;
           reject(new Error('联机连接已关闭'));
         }
-        if (!wasIntentional) emit({ type: '_disconnected', wasInRoom: wasInRoom });
+        onMainClose();
       };
     });
   };
 
   Net.disconnect = function (silent) {
     intentionalClose = true;
+    cancelReconnect();
+    clearSession();
+    stopPing();
     clearTimeout(exploreTimer);
+    exploreTimer = 0;
     exploreBuf = [];
     if (ws) {
       var s = ws;
@@ -273,22 +512,28 @@
       mutator: o.mutator || 'standard',
       sharedBooks: !!o.sharedBooks,
       books: o.books || ['4a'],
-      bossNeed: o.bossNeed || 20
+      bossNeed: o.bossNeed || 20,
+      supportsReconnect: true
     });
   };
   Net.joinRoom = function (code, opts) {
+    var o = opts || {};
     return Net.send({
       type: 'join_room',
       code: String(code || '').trim().toUpperCase(),
-      name: opts.name,
-      skin: opts.skin
+      name: o.name,
+      skin: o.skin,
+      supportsReconnect: true
     });
   };
   Net.leaveRoom = function () {
+    cancelReconnect();
+    clearSession();
     Net.send({ type: 'leave_room' });
     Net.room = null;
     Net.selfId = null;
     clearTimeout(exploreTimer);
+    exploreTimer = 0;
     exploreBuf = [];
   };
   Net.updateRoom = function (cfg) {
@@ -308,13 +553,24 @@
       spawns: opts && opts.spawns
     });
   };
+  /* 再来一局：与 start_game 同协议，供结算界面复用 */
+  Net.rematch = function (opts) {
+    return Net.send({
+      type: 'start_game',
+      bossNeed: opts && opts.bossNeed,
+      spawns: opts && opts.spawns
+    });
+  };
   Net.returnLobby = function () { return Net.send({ type: 'return_lobby' }); };
+
+  Net.kickPlayer = function (targetId) { return Net.send({ type: 'kick_player', targetId: targetId }); };
+  Net.transferHost = function (targetId) { return Net.send({ type: 'transfer_host', targetId: targetId }); };
 
   Net.sendMove = function (d, force) {
     var now = performance.now ? performance.now() : Date.now();
     if (!force && now - moveLast < 62) return;
     moveLast = now;
-    Net.send({
+    var msg = {
       type: 'move',
       x: Math.round(d.x * 100) / 100,
       y: Math.round(d.y * 100) / 100,
@@ -324,7 +580,9 @@
       walk: Math.round((d.walk || 0) * 10) / 10,
       mood: d.mood || '',
       zone: d.zone == null ? -1 : d.zone
-    });
+    };
+    if (d && d.buffs) msg.buffs = d.buffs;
+    Net.send(msg);
   };
 
   Net.sendExplore = function (tiles) {
@@ -391,6 +649,15 @@
   };
   Net.useHint = function () { return request({ type: 'use_hint' }); };
   Net.triggerExit = function () { return Net.send({ type: 'trigger_exit' }); };
+
+  /* 队友发现/跟丢/伏击小怪时同步给房间其他人 */
+  Net.sendMinionAlert = function (entityId, state, x, y) {
+    var msg = { type: 'minion_alert', entityId: entityId, state: state };
+    var nx = Number(x), ny = Number(y);
+    if (x != null && isFinite(nx)) msg.x = Math.round(nx * 100) / 100;
+    if (y != null && isFinite(ny)) msg.y = Math.round(ny * 100) / 100;
+    return Net.send(msg);
+  };
 
   EG.Net = Net;
 })();
