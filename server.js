@@ -32,6 +32,7 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
@@ -1727,8 +1728,8 @@ function createServer(options) {
     if (lower === 'server.js' || lower === 'tests' || lower.startsWith('tests/')) return false;
     const segs = norm.split('/');
     if (segs.some((s) => !s || s === '.' || s === '..' || s.startsWith('.'))) return false;
-    if (lower === 'index.html') return true;
-    if (lower.startsWith('css/') || lower.startsWith('js/') || lower.startsWith('dist/')) return true;
+    if (lower === 'index.html' || lower === 'guide.html') return true;
+    if (lower.startsWith('css/') || lower.startsWith('js/') || lower.startsWith('dist/') || lower.startsWith('guide-assets/')) return true;
     return false;
   }
 
