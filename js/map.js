@@ -15,7 +15,9 @@
   var PROPS = {
     b: 'bed', k: 'cabinet', h: 'bookshelf', t: 'table', f: 'fridge', o: 'sofa', d: 'desk',
     w: 'wheelchair', i: 'iv', p: 'plant', T: 'tree', u: 'bush', q: 'fountain', x: 'crate',
-    y: 'barrel', e: 'grave', v: 'statue'
+    y: 'barrel', e: 'grave', v: 'statue',
+    C: 'candelabra', A: 'armor', U: 'cauldron', O: 'organ',
+    G: 'gear', W: 'clock', N: 'pendulum', B: 'workbench'
   };
 
   var POWER_TYPES = ['shield', 'radar', 'boots'];
@@ -118,209 +120,270 @@
   }
 
   /* ---------- 关卡 2：迷雾古堡 36×30 ----------
-   * 底中宽门厅，左右双扉进入两条纵廊；西东花园（传送阵 A 互通）；
-   * 中央藏书阁；环廊对角传送阵 B；顶层城主大厅（门 8）西侧是秘密档案室。 */
-  function buildManorRows() {
-    var y9 = highwayRow();
-    [[7, 'l'], [8, 's'], [12, 'g'], [18, 'g'], [23, 'm'], [27, 'g'], [32, 'l']].forEach(function (e) { y9[e[0]] = e[1]; });
-    var y11 = wallRow();
-    [[9, '.'], [10, '.'], [17, '4'], [25, '.'], [26, '.'], [30, '5']].forEach(function (e) { y11[e[0]] = e[1]; });
-    var y18 = wallRow();
-    [[4, '3'], [9, '.'], [10, '.'], [17, '4'], [25, '.'], [26, '.']].forEach(function (e) { y18[e[0]] = e[1]; });
-    var y19 = highwayRow();
-    [[6, 'g'], [12, 'g'], [15, 'm'], [22, 's'], [28, 'l'], [32, 'g']].forEach(function (e) { y19[e[0]] = e[1]; });
-    var y21 = wallRow();
-    [[4, '2'], [9, '.'], [10, '.'], [25, '.'], [26, '.'], [30, '6']].forEach(function (e) { y21[e[0]] = e[1]; });
-    var rows = [
-      rep(' ', 36),
-      joinRow([' ', rep('#', 34), ' '], '古堡'),
-      joinRow([' ', '#', 'Tu~~~T', '####', 'hh.hh', '#', 'v....v', '####', 'Tu~~~T', '#', ' '], '古堡'),
-      joinRow([' ', '#', '~~g~~e', '####', '.....', '#', '..K...', '####', '~~g~~e', '#', ' '], '古堡'),
-      joinRow([' ', '#', 'u~,c,~', '####', 'k.g.k', '#', '.g...d', '####', '~~,c,~', '#', ' '], '古堡'),
-      joinRow([' ', '#', '~~,m,~', '####', '.c.g.', '#', '..g..o', '####', '~m~,~~', '#', ' '], '古堡'),
-      joinRow([' ', '#', 'T~g~~u', '####', 'h...h', '#', 'o....p', '####', '~~g~~T', '#', ' '], '古堡'),
-      joinRow([' ', '#', '......', '####', '.....', '#', '......', '####', '......', '#', ' '], '古堡'),
-      joinRow([' ', '###', '7', '#########', '9', '#####', '8', '#########', '7', '####', ' '], '古堡'),
-      paintRow(y9, '古堡'),
-      ' #' + rep('.', 32) + '# ',
-      paintRow(y11, '古堡'),
-      joinRow([' ', '#', 'b..b.w', '#', '..', '#', 'hhh.....hhhh', '#', '..', '#', '......', '#', ' '], '古堡'),
-      joinRow([' ', '#', '....i.', '#', '..', '#', 'h..........h', '#', '..', '#', 'k....k', '#', ' '], '古堡'),
-      joinRow([' ', '#', 'b....p', '#', '..', '#', 'd.g.....g..d', '#', '..', '#', '.i.g.i', '#', ' '], '古堡'),
-      joinRow([' ', '#', '.z..g.', '#', '..', '#', '...c...c....', '#', '..', '#', 'k...c.', '#', ' '], '古堡'),
-      joinRow([' ', '#', 'b...g.', '#', '..', '#', 'h.g......g.h', '#', '..', '#', '.m.g..', '#', ' '], '古堡'),
-      joinRow([' ', '#', '......', '#', '..', '#', '............', '#', '..', '#', 'k....k', '#', ' '], '古堡'),
-      paintRow(y18, '古堡'),
-      paintRow(y19, '古堡'),
-      ' #' + rep('.', 32) + '# ',
-      paintRow(y21, '古堡'),
-      joinRow([' ', '#', '......', '#', '..', '#', 'o.p......p.o', '#', '..', '#', '......', '#', ' '], '古堡'),
-      joinRow([' ', '#', 't....f', '#', '..', '#', '............', '#', '..', '#', 'x...y.', '#', ' '], '古堡'),
-      joinRow([' ', '#', '.g...t', '#', '..', '1', '.....P......', '1', '..', '#', '.z.g.y', '#', ' '], '古堡'),
-      joinRow([' ', '#', 't..c..', '#', '..', '#', '...g........', '#', '..', '#', 'x..c..', '#', ' '], '古堡'),
-      joinRow([' ', '#', '.m.g.f', '#', '..', '#', 'l..........l', '#', '..', '#', '.m.g.x', '#', ' '], '古堡'),
-      joinRow([' ', '#', 't....t', '#', '..', '#', '............', '#', '..', '#', 'x....x', '#', ' '], '古堡'),
-      joinRow([' ', rep('#', 16), 'E', rep('#', 17), ' '], '古堡'),
-      joinRow([' ', rep('#', 34), ' '], '古堡')
-    ];
-    if (rows.length !== 30) throw new Error('古堡行数 ' + rows.length);
+   * 下沉月庭居中，西翼宽、东翼窄；北廊串起温室、密档、城主大厅与东园。
+   * 门厅仍在底部中央。哥特道具，不再放病床 / 轮椅 / 输液架。 */
+  function blankGrid() {
+    var g = [], y, x;
+    for (y = 0; y < 30; y++) {
+      g[y] = [];
+      for (x = 0; x < 36; x++) {
+        if (y === 0 || x === 0 || x === 35) g[y][x] = ' ';
+        else g[y][x] = '#';
+      }
+    }
+    return g;
+  }
+  function carve(g, x0, y0, x1, y1, ch) {
+    var y, x;
+    for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) g[y][x] = ch || '.';
+  }
+  function stamp(g, list, label) {
+    var seen = {}, i, e, k;
+    for (i = 0; i < list.length; i++) {
+      e = list[i];
+      k = e[0] + ',' + e[1];
+      if (seen[k]) throw new Error(label + ' 重复放置 ' + k);
+      seen[k] = 1;
+      if (!g[e[1]] || e[0] < 0 || e[0] >= 36) throw new Error(label + ' 越界 ' + k);
+      g[e[1]][e[0]] = e[2];
+    }
+  }
+  function gridRows(g, label) {
+    var rows = [], y, s;
+    if (g.length !== 30) throw new Error(label + ' 行数 ' + g.length);
+    for (y = 0; y < 30; y++) {
+      s = g[y].join('');
+      if (s.length !== 36) throw new Error(label + ' 第 ' + y + ' 行宽 ' + s.length);
+      rows.push(s);
+    }
     return rows;
+  }
+  function buildManorRows() {
+    var g = blankGrid(), x, y;
+    carve(g, 2, 2, 10, 6, '~');
+    carve(g, 12, 2, 17, 6, '.');
+    carve(g, 19, 2, 26, 6, '.');
+    carve(g, 28, 2, 33, 6, '~');
+    carve(g, 2, 8, 33, 9, '.');
+    carve(g, 11, 8, 12, 20, '.');
+    carve(g, 23, 8, 24, 20, '.');
+    carve(g, 14, 11, 21, 17, '~');
+    carve(g, 2, 11, 9, 17, '.');
+    carve(g, 26, 12, 33, 17, '.');
+    carve(g, 17, 10, 18, 10, '.');
+    carve(g, 13, 14, 13, 15, '.');
+    carve(g, 22, 14, 22, 15, '.');
+    carve(g, 17, 18, 18, 18, '.');
+    carve(g, 2, 19, 33, 20, '.');
+    carve(g, 2, 22, 9, 27, '.');
+    carve(g, 13, 22, 22, 27, '.');
+    carve(g, 26, 22, 33, 27, '.');
+    for (x = 15; x <= 20; x++) { g[12][x] = ','; g[16][x] = ','; }
+    for (y = 12; y <= 16; y++) { g[y][15] = ','; g[y][20] = ','; }
+    for (x = 14; x <= 21; x++) if (g[14][x] !== '#') g[14][x] = ',';
+    for (y = 11; y <= 17; y++) if (g[y][18] !== '#') g[y][18] = ',';
+    stamp(g, [
+      [5, 7, '7'], [14, 7, '9'], [22, 7, '8'], [30, 7, '5'],
+      [10, 14, '3'], [25, 14, '4'],
+      [5, 21, '2'], [16, 21, '1'], [19, 21, '1'], [29, 21, '6'],
+      [18, 28, 'E'],
+      [3, 3, 'T'], [8, 3, 'u'], [9, 5, 'q'], [3, 5, 'e'], [8, 4, 'C'],
+      [4, 3, 'g'], [7, 4, 'g'], [9, 3, 'g'], [4, 5, 'g'], [8, 5, 'c'],
+      [13, 3, 'h'], [16, 3, 'h'], [13, 5, 'A'], [16, 5, 'C'],
+      [13, 4, 'g'], [15, 3, 'g'], [15, 5, 'g'], [17, 4, 'g'], [16, 4, 'c'],
+      [20, 3, 'O'], [25, 3, 'v'], [20, 5, 'o'], [25, 5, 'C'],
+      [21, 3, 'g'], [24, 5, 'g'], [23, 4, 'K'],
+      [29, 3, 'T'], [32, 3, 'u'], [29, 5, 'e'], [32, 5, 'C'],
+      [30, 3, 'g'], [32, 4, 'g'], [29, 4, 'g'], [33, 5, 'g'],
+      [3, 12, 'h'], [7, 12, 'h'], [3, 16, 'A'], [7, 16, 'U'], [5, 12, 'C'],
+      [6, 13, 'g'], [8, 13, 'g'], [5, 16, 'g'], [8, 16, 'g'], [3, 13, 'c'], [8, 12, 'c'],
+      [6, 15, 'm'], [7, 15, 'z'],
+      [27, 13, 'U'], [32, 13, 'h'], [27, 16, 'C'], [32, 16, 'k'],
+      [28, 13, 'g'], [33, 13, 'g'], [28, 16, 'g'], [31, 16, 'g'], [33, 16, 'c'],
+      [28, 15, 'm'],
+      [18, 14, 'q'], [15, 12, 'T'], [20, 12, 'u'], [15, 16, 'u'], [20, 16, 'T'],
+      [16, 13, 'e'], [19, 16, 'C'],
+      [16, 14, 'g'], [20, 14, 'g'], [18, 12, 'g'], [18, 16, 'g'], [17, 15, 'g'], [19, 13, 'g'],
+      [3, 23, 't'], [7, 23, 'U'], [3, 26, 'f'], [7, 26, 'y'], [8, 24, 'C'],
+      [4, 24, 'g'], [6, 25, 'g'], [8, 26, 'g'], [3, 25, 'g'], [8, 23, 'c'],
+      [6, 24, 'm'], [4, 26, 'z'],
+      [14, 23, 'o'], [21, 23, 'v'], [14, 26, 'C'], [21, 26, 'o'],
+      [14, 24, 'l'], [21, 24, 'l'],
+      [14, 22, 'g'], [21, 22, 'g'], [15, 22, 'g'], [18, 25, 'P'],
+      [27, 23, 'x'], [32, 23, 'A'], [27, 26, 'y'], [32, 26, 'e'], [27, 24, 'C'],
+      [28, 24, 'g'], [30, 25, 'g'], [32, 24, 'g'], [33, 25, 'g'], [28, 26, 'g'],
+      [30, 26, 'c'], [33, 23, 'c'], [31, 25, 'm'],
+      [8, 8, 's'], [26, 8, 's'], [3, 8, 'l'], [33, 8, 'l'],
+      [6, 9, 'g'], [10, 9, 'g'], [16, 9, 'g'], [20, 9, 'g'], [27, 9, 'g'], [32, 9, 'g'],
+      [7, 9, 'm'], [28, 9, 'm'],
+      [6, 19, 'g'], [12, 20, 'g'], [15, 19, 'g'], [21, 20, 'g'], [28, 19, 'g'], [32, 20, 'g'],
+      [9, 20, 'm'], [30, 19, 'm'], [14, 19, 'l'],
+      [12, 16, 'm'], [11, 13, 'g'], [12, 18, 'g'],
+      [23, 12, 'g'], [24, 17, 'g'], [23, 16, 'm']
+    ], '古堡');
+    return gridRows(g, '古堡');
   }
   var MANOR_ROWS = buildManorRows();
   var MANOR_ZONES = [
-    { id: 'lobby', name: '门厅', style: 'lobby', rects: [[12, 22, 23, 28]] },
-    { id: 'kitchen', name: '膳房', style: 'kitchen', rects: [[2, 21, 7, 27]] },
-    { id: 'basement', name: '地窖', style: 'basement', rects: [[28, 21, 33, 27]], heavy: true },
-    { id: 'ward', name: '西厢病房', style: 'ward', rects: [[2, 12, 7, 18]] },
-    { id: 'library', name: '藏书阁', style: 'library', rects: [[12, 11, 23, 18]] },
-    { id: 'pharmacy', name: '药剂室', style: 'pharmacy', rects: [[28, 11, 33, 17]] },
-    { id: 'garden', name: '迷雾花园', style: 'garden', rects: [[2, 2, 7, 8], [28, 2, 33, 8]], heavy: true },
-    { id: 'director', name: '城主大厅', style: 'director', rects: [[18, 2, 23, 8]] },
-    { id: 'archive', name: '秘密档案室', style: 'archive', rects: [[12, 2, 16, 8]] },
-    { id: 'corridor', name: '环廊', style: 'corridor', rects: [[2, 9, 33, 10], [2, 19, 33, 20], [9, 9, 10, 27], [25, 9, 26, 27]] }
+    { id: 'lobby', name: '门厅', style: 'lobby', rects: [[13, 22, 22, 27]] },
+    { id: 'kitchen', name: '膳房', style: 'kitchen', rects: [[2, 22, 9, 27]] },
+    { id: 'basement', name: '地窖', style: 'basement', rects: [[26, 22, 33, 27]], heavy: true },
+    { id: 'library', name: '西厢藏书', style: 'library', rects: [[2, 11, 9, 17]] },
+    { id: 'pharmacy', name: '东药剂室', style: 'pharmacy', rects: [[26, 12, 33, 17]] },
+    { id: 'garden', name: '月庭', style: 'garden', heavy: true, rects: [[2, 2, 10, 6], [28, 2, 33, 6], [14, 11, 21, 17]] },
+    { id: 'director', name: '城主大厅', style: 'director', rects: [[19, 2, 26, 6]] },
+    { id: 'archive', name: '秘密档案室', style: 'archive', rects: [[12, 2, 17, 6]] },
+    { id: 'corridor', name: '环廊', style: 'corridor', rects: [[2, 8, 33, 9], [2, 19, 33, 20], [11, 8, 12, 20], [23, 8, 24, 20]] }
   ];
   var MANOR_GATES = {
     '1': { name: '门厅双扉', q: 2, need: 0, tip: '答对 2 题，左右回廊同时开启' },
     '2': { name: '膳房铁门', q: 2, need: 0 },
-    '3': { name: '西厢铁门', q: 3, need: 0 },
-    '4': { name: '藏书阁铁门', q: 3, need: 0 },
-    '5': { name: '药剂室铁门', q: 3, need: 0 },
+    '3': { name: '西厢藏书门', q: 3, need: 0 },
+    '4': { name: '东药剂室门', q: 3, need: 0 },
+    '5': { name: '东花园栅栏门', q: 3, need: 0 },
     '6': { name: '地窖铁门', q: 3, need: 0 },
-    '7': { name: '花园栅栏门', q: 3, need: 0 },
+    '7': { name: '西温室栅栏门', q: 3, need: 0 },
     '8': { name: '城主大厅大门', q: 0, need: 20, boss: true, tip: '集齐 20 颗单词宝石才能打开' },
     '9': { name: '档案密室小门', q: 2, need: 0 }
   };
   var MANOR_DECALS = [
-    { t: 'medallion', x: 17.5, y: 24.5, r: 1.55, seed: 3 },
-    { t: 'rug', x0: 18.25, y0: 2.25, x1: 22.85, y1: 6.55, seed: 5 },
-    { t: 'stain', x: 4.5, y: 14.5, r: 0.8, seed: 7 },
-    { t: 'stain', x: 30.5, y: 15.4, r: 0.75, seed: 9 },
-    { t: 'stain', x: 14.5, y: 19.5, r: 0.7, seed: 11 },
-    { t: 'stain', x: 20.5, y: 9.6, r: 0.7, seed: 13 }
+    { t: 'medallion', x: 18.5, y: 24.2, r: 1.35, seed: 3 },
+    { t: 'rug', x0: 19.2, y0: 2.2, x1: 25.8, y1: 5.8, seed: 5 },
+    { t: 'stain', x: 5.5, y: 14.5, r: 0.8, seed: 7 },
+    { t: 'stain', x: 30.5, y: 24.5, r: 0.75, seed: 9 },
+    { t: 'stain', x: 14.5, y: 19.5, r: 0.7, seed: 11 }
   ];
   var MANOR_PRINTS = (function () {
     var p = [], x, y;
-    for (x = 16; x >= 10; x--) p.push([x, 24]);
-    for (y = 23; y >= 10; y--) p.push([10, y]);
-    for (x = 11; x <= 20; x++) p.push([x, 10]);
-    p.push([20, 9]);
+    p.push([18, 24], [18, 23], [18, 22], [19, 22], [19, 21], [19, 20], [19, 19], [18, 19], [18, 18]);
+    for (y = 17; y >= 15; y--) p.push([18, y]);
+    p.push([17, 15], [17, 12], [18, 11], [18, 10], [18, 9], [18, 8]);
+    for (x = 19; x <= 22; x++) p.push([x, 8]);
+    p.push([22, 7]);
     return p;
   })();
   var MANOR_PORTALS = [
-    { pairId: 'A', a: [6, 7], b: [29, 7] },
-    { pairId: 'B', a: [10, 26], b: [26, 10] }
+    { pairId: 'A', a: [6, 4], b: [31, 4] },
+    { pairId: 'B', a: [4, 15], b: [30, 15] }
   ];
   var MANOR_POWERUPS = [
-    { tx: 10, ty: 20, power: 'boots' },
-    { tx: 17, ty: 15, power: 'radar' },
-    { tx: 14, ty: 10, power: 'shield' }
+    { tx: 12, ty: 9, power: 'boots' },
+    { tx: 18, ty: 15, power: 'radar' },
+    { tx: 18, ty: 20, power: 'shield' },
+    { tx: 24, ty: 9, power: 'boots' }
   ];
 
   /* ---------- 关卡 3：暗夜钟楼 36×30 ----------
-   * 完全对称的钟楼双翼画廊、中央钟摆大厅与顶层钟楼圣坛；
-   * 传送阵 A 贯通东西月光露台，传送阵 B 斜向连接西南与东北回廊。 */
+   * 四向轮辐加外圈检修竖井，中央钟摆大厅南北各一扇门；
+   * 传送阵斜向连接西北档案与东南装配、东北机芯与西南月庭。 */
   function buildClockworkRows() {
-    var y9 = highwayRow();
-    [[3, 'g'], [6, 'l'], [7, 's'], [13, 'm'], [22, 'm'], [28, 'l'], [32, 'g']].forEach(function (e) { y9[e[0]] = e[1]; });
-    var y11 = wallRow();
-    [[9, '.'], [10, '.'], [17, '4'], [25, '.'], [26, '.']].forEach(function (e) { y11[e[0]] = e[1]; });
-    var y18 = wallRow();
-    [[9, '.'], [10, '.'], [17, '4'], [25, '.'], [26, '.']].forEach(function (e) { y18[e[0]] = e[1]; });
-    var y19 = highwayRow();
-    [[4, 'g'], [7, 'l'], [13, 'm'], [22, 'm'], [27, 's'], [29, 'l'], [31, 'g']].forEach(function (e) { y19[e[0]] = e[1]; });
-    var y21 = wallRow();
-    [[5, '2'], [9, '.'], [10, '.'], [25, '.'], [26, '.'], [30, '6']].forEach(function (e) { y21[e[0]] = e[1]; });
-    var rows = [
-      rep(' ', 36),
-      joinRow([' ', rep('#', 34), ' '], '钟楼'),
-      joinRow([' ', '#', 'Tu~~T', '#', 'b..w', '#', 'v..h..h..v', '#', 'w..b', '#', 'T~~uT', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '~g,~e', '#', '.g..', '#', '....K.....', '#', '..g.', '#', 'e~,g~', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '~,q,~', '#', 'c...', '#', '.g..dd..g.', '#', '...c', '#', '~,q,~', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'c,,,~', '#', '..g.', '#', 'o.l....l.o', '#', '.g..', '#', '~,,,c', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '~,.,g', '#', 'p...', '#', 'c........c', '#', '...p', '#', 'g,.,~', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '.....', '#', '....', '#', '..........', '#', '....', '#', '.....', '#', ' '], '钟楼'),
-      joinRow([' ', '###', '7', '#####', '9', '######', '8', '#######', '9', '#####', '7', '###', ' '], '钟楼'),
-      paintRow(y9, '钟楼'),
-      ' #' + rep('.', 32) + '# ',
-      paintRow(y11, '钟楼'),
-      joinRow([' ', '#', 'hh..hh', '#', '..', '#', 'hhh......hhh', '#', '..', '#', 'kk..kk', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'd.g...', '#', '..', '#', 'h..g....g..h', '#', '..', '#', '...g.i', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'c.....', '3', '..', '#', 'd.l......l.d', '#', '..', '5', '.....c', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '..m...', '#', '..', '#', '..c..m...c..', '#', '..', '#', '...m..', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'z..g..', '#', '..', '#', 'h..g....g..h', '#', '..', '#', '..g..i', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'k....p', '#', '..', '#', '............', '#', '..', '#', 'p....k', '#', ' '], '钟楼'),
-      paintRow(y18, '钟楼'),
-      paintRow(y19, '钟楼'),
-      ' #' + rep('.', 32) + '# ',
-      paintRow(y21, '钟楼'),
-      joinRow([' ', '#', 'x.....', '#', '..', '#', 'o.p......p.o', '#', '..', '#', '.....f', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'y.g..x', '#', '..', '#', '............', '#', '..', '#', 't..g.t', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '......', '#', '..', '1', '.....P......', '1', '..', '#', '......', '#', ' '], '钟楼'),
-      joinRow([' ', '#', '..m..y', '#', '..', '#', '..g......g..', '#', '..', '#', 't..m..', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'c..g..', '#', '..', '#', 'l..........l', '#', '..', '#', '..g..c', '#', ' '], '钟楼'),
-      joinRow([' ', '#', 'x....y', '#', '..', '#', '............', '#', '..', '#', 'z....f', '#', ' '], '钟楼'),
-      joinRow([' ', rep('#', 16), 'E', rep('#', 17), ' '], '钟楼'),
-      joinRow([' ', rep('#', 34), ' '], '钟楼')
-    ];
-    if (rows.length !== 30) throw new Error('钟楼行数 ' + rows.length);
-    return rows;
+    var g = blankGrid(), x, y;
+    carve(g, 2, 2, 8, 7, '.');
+    carve(g, 27, 2, 33, 7, '.');
+    carve(g, 14, 2, 21, 7, '.');
+    carve(g, 10, 2, 11, 27, '.');
+    carve(g, 24, 2, 25, 27, '.');
+    carve(g, 2, 9, 33, 10, '.');
+    carve(g, 2, 19, 33, 20, '.');
+    carve(g, 13, 12, 22, 17, '.');
+    carve(g, 12, 14, 12, 15, '.');
+    carve(g, 23, 14, 23, 15, '.');
+    carve(g, 2, 12, 8, 17, '.');
+    carve(g, 27, 12, 33, 17, '.');
+    carve(g, 2, 22, 8, 27, '.');
+    carve(g, 27, 22, 33, 27, '.');
+    carve(g, 14, 22, 21, 27, '.');
+    for (y = 22; y <= 27; y++) for (x = 2; x <= 8; x++) g[y][x] = '~';
+    for (x = 3; x <= 7; x++) g[24][x] = ',';
+    for (y = 23; y <= 26; y++) g[y][5] = ',';
+    stamp(g, [
+      [5, 8, '7'], [30, 8, '9'], [17, 8, '8'],
+      [17, 11, '4'], [17, 18, '4'],
+      [9, 14, '3'], [26, 14, '5'],
+      [5, 21, '2'], [16, 21, '1'], [19, 21, '1'], [30, 21, '6'],
+      [18, 28, 'E'], [17, 25, 'P'], [18, 4, 'K'],
+      [3, 3, 'h'], [7, 3, 'd'], [3, 6, 'k'], [7, 6, 'G'],
+      [6, 3, 'g'], [3, 4, 'g'], [7, 4, 'g'], [6, 6, 'g'], [8, 6, 'c'],
+      [28, 3, 'W'], [32, 3, 'N'], [28, 6, 'B'], [32, 6, 'k'],
+      [29, 3, 'g'], [33, 3, 'g'], [28, 5, 'g'], [32, 5, 'g'], [33, 6, 'c'],
+      [15, 3, 'v'], [20, 3, 'O'], [15, 6, 'd'], [20, 6, 'C'],
+      [16, 3, 'g'], [19, 5, 'g'],
+      [3, 13, 'B'], [7, 13, 'G'], [3, 16, 'x'], [6, 16, 'y'],
+      [4, 13, 'g'], [8, 16, 'g'], [3, 14, 'c'], [5, 15, 'm'],
+      [28, 13, 'B'], [32, 13, 'G'], [28, 16, 'W'], [32, 16, 'N'],
+      [29, 13, 'g'], [33, 16, 'g'], [33, 13, 'c'], [30, 15, 'm'],
+      [14, 13, 'N'], [21, 13, 'W'], [14, 16, 'G'], [21, 16, 'B'],
+      [15, 13, 'g'], [20, 16, 'g'], [16, 16, 'g'], [19, 13, 'c'],
+      [3, 23, 'T'], [7, 23, 'u'], [7, 26, 'q'], [3, 26, 'e'], [8, 23, 'C'],
+      [5, 23, 'g'], [7, 24, 'g'], [3, 25, 'g'], [8, 26, 'g'], [8, 25, 'c'],
+      [4, 26, 'z'],
+      [28, 23, 'W'], [32, 23, 'G'], [28, 26, 'N'], [32, 26, 'B'],
+      [29, 23, 'g'], [33, 23, 'g'], [29, 26, 'g'], [32, 25, 'g'], [33, 26, 'c'],
+      [28, 25, 'z'],
+      [14, 23, 'o'], [21, 23, 'p'], [14, 26, 'C'], [21, 26, 'o'],
+      [14, 24, 'l'], [21, 24, 'l'], [14, 22, 'g'], [21, 22, 'g'],
+      [7, 9, 's'], [28, 9, 's'], [3, 9, 'l'], [33, 9, 'l'], [3, 19, 'l'], [33, 19, 'l'],
+      [4, 9, 'g'], [8, 9, 'g'], [15, 9, 'g'], [20, 9, 'g'], [27, 9, 'g'], [32, 9, 'g'],
+      [4, 19, 'g'], [12, 19, 'g'], [16, 19, 'g'], [21, 19, 'g'], [27, 19, 'g'], [32, 19, 'g'],
+      [10, 4, 'g'], [10, 12, 'g'], [10, 22, 'g'], [25, 4, 'g'], [25, 12, 'g'], [25, 22, 'g'],
+      [11, 5, 'm'], [11, 16, 'm'], [24, 5, 'm'], [24, 16, 'm'],
+      [6, 10, 'm'], [29, 10, 'm'], [6, 20, 'm'], [29, 20, 'm']
+    ], '钟楼');
+    return gridRows(g, '钟楼');
   }
   var CLOCKWORK_ROWS = buildClockworkRows();
   var CLOCKWORK_ZONES = [
-    { id: 'lobby', name: '钟楼前厅', style: 'lobby', rects: [[12, 22, 23, 28]] },
-    { id: 'basement', name: '齿轮地窖', style: 'basement', rects: [[2, 22, 7, 27]], heavy: true },
-    { id: 'kitchen', name: '钟匠餐厅', style: 'kitchen', rects: [[28, 22, 33, 27]] },
-    { id: 'archive', name: '西翼档案廊', style: 'archive', rects: [[2, 12, 7, 17]] },
-    { id: 'library', name: '中央钟摆厅', style: 'library', rects: [[12, 12, 23, 17]] },
-    { id: 'pharmacy', name: '东翼工坊', style: 'pharmacy', rects: [[28, 12, 33, 17]] },
-    { id: 'garden', name: '月光露台', style: 'garden', rects: [[2, 2, 6, 7], [29, 2, 33, 7]], heavy: true },
-    { id: 'ward', name: '双子钟室', style: 'ward', rects: [[8, 2, 11, 7], [24, 2, 27, 7]] },
-    { id: 'director', name: '钟楼圣坛', style: 'director', rects: [[13, 2, 22, 7]] },
-    { id: 'corridor', name: '对称回廊', style: 'corridor', rects: [[2, 9, 33, 10], [2, 19, 33, 20], [9, 9, 10, 27], [25, 9, 26, 27]] }
+    { id: 'lobby', name: '钟楼前厅', style: 'lobby', rects: [[14, 22, 21, 27]] },
+    { id: 'basement', name: '西侧齿轮坊', style: 'basement', rects: [[2, 12, 8, 17]], heavy: true },
+    { id: 'pharmacy', name: '东侧工坊', style: 'pharmacy', rects: [[27, 12, 33, 17]] },
+    { id: 'archive', name: '西北档案廊', style: 'archive', rects: [[2, 2, 8, 7]] },
+    { id: 'library', name: '钟摆大厅', style: 'library', rects: [[13, 12, 22, 17]] },
+    { id: 'kitchen', name: '东北机芯室', style: 'kitchen', rects: [[27, 2, 33, 7]] },
+    { id: 'garden', name: '西南月庭', style: 'garden', rects: [[2, 22, 8, 27]], heavy: true },
+    { id: 'ward', name: '东南装配间', style: 'ward', rects: [[27, 22, 33, 27]] },
+    { id: 'director', name: '钟楼圣坛', style: 'director', rects: [[14, 2, 21, 7]] },
+    { id: 'corridor', name: '四向回廊', style: 'corridor', rects: [[2, 9, 33, 10], [2, 19, 33, 20], [10, 2, 11, 27], [24, 2, 25, 27], [12, 14, 12, 15], [23, 14, 23, 15]] }
   ];
   var CLOCKWORK_GATES = {
-    '1': { name: '前厅双扉', q: 2, need: 0, tip: '答对 2 题，对称双翼同时开启' },
-    '2': { name: '齿轮地窖门', q: 2, need: 0 },
-    '3': { name: '西翼档案门', q: 3, need: 0 },
+    '1': { name: '前厅双扉', q: 2, need: 0, tip: '答对 2 题，左右回廊同时开启' },
+    '2': { name: '西南月庭门', q: 2, need: 0 },
+    '3': { name: '齿轮坊铁门', q: 3, need: 0 },
     '4': { name: '钟摆大厅门', q: 3, need: 0, tip: '打通南北中轴线的关键大门' },
-    '5': { name: '东翼工坊门', q: 3, need: 0 },
-    '6': { name: '钟匠餐厅门', q: 2, need: 0 },
-    '7': { name: '月光露台门', q: 3, need: 0 },
+    '5': { name: '东侧工坊门', q: 3, need: 0 },
+    '6': { name: '东南装配门', q: 2, need: 0 },
+    '7': { name: '西北档案门', q: 3, need: 0 },
     '8': { name: '钟楼圣坛大门', q: 0, need: 20, boss: true, tip: '集齐 20 颗单词宝石才能打开' },
-    '9': { name: '双子钟室门', q: 2, need: 0 }
+    '9': { name: '东北机芯门', q: 2, need: 0 }
   };
   var CLOCKWORK_DECALS = [
     { t: 'medallion', x: 17.5, y: 24.5, r: 1.55, seed: 3 },
     { t: 'medallion', x: 17.5, y: 14.5, r: 1.2, seed: 17 },
-    { t: 'rug', x0: 13.3, y0: 2.3, x1: 22.7, y1: 6.6, seed: 5 },
+    { t: 'rug', x0: 14.2, y0: 2.2, x1: 20.8, y1: 6.6, seed: 5 },
     { t: 'stain', x: 4.5, y: 15.5, r: 0.75, seed: 7 },
     { t: 'stain', x: 30.5, y: 15.5, r: 0.75, seed: 9 },
-    { t: 'stain', x: 13.5, y: 19.6, r: 0.7, seed: 11 },
-    { t: 'stain', x: 21.5, y: 9.6, r: 0.7, seed: 13 }
+    { t: 'stain', x: 13.5, y: 19.6, r: 0.7, seed: 11 }
   ];
   var CLOCKWORK_PRINTS = (function () {
-    var p = [], x, y;
-    for (x = 16; x >= 10; x--) p.push([x, 24]);
-    for (y = 23; y >= 10; y--) p.push([10, y]);
-    for (x = 11; x <= 17; x++) p.push([x, 10]);
-    p.push([17, 9]);
+    var p = [], y;
+    p.push([17, 24], [17, 23], [17, 22], [16, 22], [16, 21], [16, 20], [17, 20]);
+    for (y = 19; y >= 8; y--) p.push([17, y]);
     return p;
   })();
   var CLOCKWORK_PORTALS = [
-    { pairId: 'A', a: [4, 6], b: [31, 6] },
-    { pairId: 'B', a: [9, 26], b: [26, 10] }
+    { pairId: 'A', a: [4, 5], b: [31, 24] },
+    { pairId: 'B', a: [31, 5], b: [4, 24] }
   ];
   var CLOCKWORK_POWERUPS = [
-    { tx: 10, ty: 20, power: 'boots' },
-    { tx: 17, ty: 13, power: 'radar' },
-    { tx: 15, ty: 10, power: 'shield' },
-    { tx: 26, ty: 20, power: 'boots' }
+    { tx: 13, ty: 10, power: 'boots' },
+    { tx: 18, ty: 15, power: 'radar' },
+    { tx: 18, ty: 20, power: 'shield' },
+    { tx: 22, ty: 10, power: 'boots' }
   ];
 
   var LEVELS = [
     { id: 'asylum', name: '经典疯人院', desc: '原版经典地图，9 大主题房间与迷雾走廊', random: false, badge: '经典' },
-    { id: 'manor', name: '迷雾古堡', desc: '双环走廊与双花园密室，配传送阵适合分头包抄', random: false, badge: '多路' },
-    { id: 'clockwork', name: '暗夜钟楼', desc: '对称画廊双翼与中央圣坛，秘道传送与重兵巡逻', random: false, badge: '机关' },
+    { id: 'manor', name: '迷雾古堡', desc: '月下中庭与不对称双翼，北廊密档与城主大厅分路探索', random: false, badge: '多路' },
+    { id: 'clockwork', name: '暗夜钟楼', desc: '四向轮辐、外圈竖井与钟摆大厅，斜向秘道直通对角', random: false, badge: '机关' },
     { id: 'random', name: '怪盗随机迷宫', desc: '按种子动态生成全新房间组合、传送阵与宝藏分布', random: true, badge: '随机' }
   ];
 
@@ -346,6 +409,49 @@
     garden: ['T', 'u', 'u', 'q', 'e', 'T'],
     director: ['d', 'o'],
     archive: ['h', 'h', 'd', 'k']
+  };
+  var THEME_PROPS_BY_LEVEL = {
+    asylum: null,
+    manor: {
+      lobby: ['o', 'o', 'C', 'A'],
+      pharmacy: ['U', 'k', 'C', 't'],
+      basement: ['x', 'y', 'A', 'C'],
+      ward: ['A', 'C', 'o', 'h'],
+      library: ['h', 'h', 'h', 'O'],
+      kitchen: ['t', 'U', 'f', 'C'],
+      garden: ['T', 'u', 'u', 'q', 'e', 'C'],
+      director: ['O', 'v'],
+      archive: ['h', 'h', 'A', 'C']
+    },
+    clockwork: {
+      lobby: ['o', 'W', 'N', 'C'],
+      pharmacy: ['G', 'B', 'W', 'k'],
+      basement: ['G', 'x', 'y', 'B'],
+      ward: ['W', 'N', 'G', 'B'],
+      library: ['N', 'W', 'G', 'h'],
+      kitchen: ['B', 't', 'G', 'W'],
+      garden: ['T', 'u', 'q', 'N', 'W'],
+      director: ['W', 'O'],
+      archive: ['G', 'N', 'h', 'k']
+    }
+  };
+  var SIGN_LINES = {
+    asylum: [
+      '北侧院长室大门需要 {need} 颗单词宝石。药房和档案室里藏着宝箱。',
+      '迷雾花园沿小路走。先凑齐宝石，再推开那扇大门。'
+    ],
+    manor: [
+      '月庭喷泉在中庭。传送阵 A 连通西温室与东花园，传送阵 B 连通西厢藏书与东药剂室。',
+      '城主大厅在东北，需要 {need} 颗宝石。档案室和地窖不用穿过城主大门。'
+    ],
+    clockwork: [
+      '四条轮辐加外圈检修廊。传送阵斜向连接西北—东南与东北—西南。',
+      '钟楼圣坛需要 {need} 颗单词宝石。先拿靴子和雷达，再踏传送阵。'
+    ],
+    random: [
+      '门厅和院长室的柱位随种子变化。选离两扇门都近的那条竖廊。',
+      '走廊地面散着宝石。先找靴子和雷达，再进传送阵。大门需要 {need} 颗宝石。'
+    ]
   };
   /* 与经典疯人院相同的三列房间，保证等距视角、迷雾和 minimap 构图一致 */
   var COLS = [
@@ -679,8 +785,42 @@
       var spi = spy * w + spx;
       if (spx < 0 || spy < 0 || spx >= w || spy >= h) return false;
       if (map.solid[spi] || map.tiles[spi] === 0 || map.tiles[spi] === 2) return false;
+      if (seen[spx + ',' + spy]) return false;
       seen[spx + ',' + spy] = 1;
     }
+    var blocked = new Uint8Array(w * h);
+    var g8 = map.gates['8'];
+    for (i = 0; i < g8.tiles.length; i++) blocked[g8.tiles[i].ty * w + g8.tiles[i].tx] = 1;
+    var pre = new Uint8Array(w * h);
+    var pq = [sidx], pqi = 0;
+    pre[sidx] = 1;
+    while (pqi < pq.length) {
+      var pc = pq[pqi++], pcx = pc % w, pcy = (pc / w) | 0, pk;
+      for (pk = 0; pk < 4; pk++) {
+        var pnx = pcx + nb[pk][0], pny = pcy + nb[pk][1];
+        if (pnx < 0 || pny < 0 || pnx >= w || pny >= h) continue;
+        var pni = pny * w + pnx;
+        if (pre[pni] || blocked[pni] || map.solid[pni] || map.tiles[pni] === 0 || map.tiles[pni] === 2) continue;
+        pre[pni] = 1;
+        pq.push(pni);
+      }
+    }
+    var preGems = 0;
+    for (i = 0; i < map.ents.length; i++) {
+      e = map.ents[i];
+      var gi = e.ty * w + e.tx;
+      if (e.type === 'gem') {
+        if (pre[gi]) preGems++;
+      } else if (e.type === 'chest') {
+        var chestOk = !!pre[gi];
+        for (var ck = 0; ck < 4 && !chestOk; ck++) {
+          var cx2 = e.tx + nb[ck][0], cy2 = e.ty + nb[ck][1];
+          if (cx2 >= 0 && cy2 >= 0 && cx2 < w && cy2 < h && pre[cy2 * w + cx2]) chestOk = true;
+        }
+        if (chestOk) preGems += 2;
+      }
+    }
+    if (preGems < map.bossNeed) return false;
     return true;
   }
 
@@ -796,6 +936,13 @@
           type: 'powerup', power: powers[i], solid: false,
           id: 'powerup_' + pp[0] + '_' + pp[1]
         });
+      }
+      var goldLeft = 2, gi2;
+      for (gi2 = ents.length - 1; gi2 >= 0 && goldLeft > 0; gi2--) {
+        if (ents[gi2].type === 'chest' && !ents[gi2].golden) {
+          ents[gi2].golden = true;
+          goldLeft--;
+        }
       }
     } else if (mutator === 'stealth') {
       /* 额外放置 2 个巡逻小兵（必须具备至少 2 格连续无遮挡直线） */
@@ -1010,12 +1157,16 @@
 
     var decals = baseDecals.slice();
     prints.forEach(function (p, n) {
-      var alongX = (n + 1 < prints.length && prints[n + 1][0] !== p[0]) || (n > 0 && prints[n - 1][0] !== p[0]);
-      var px = p[0] + 0.5, py = p[1] + 0.5;
+      var nxt = n + 1 < prints.length ? prints[n + 1] : (n > 0 ? prints[n - 1] : null);
+      var x1t = nxt ? nxt[0] : p[0] + 1;
+      var y1t = nxt ? nxt[1] : p[1];
+      if (x1t === p[0] && y1t === p[1]) x1t = p[0] + 1;
+      var alongX = Math.abs(x1t - p[0]) >= Math.abs(y1t - p[1]);
+      var bx0 = Math.min(p[0], x1t), by0 = Math.min(p[1], y1t);
       decals.push({
-        t: 'prints', x: px, y: py, x1: px, y1: py, n: 2,
-        dx: alongX, dy: !alongX, seed: 20 + n,
-        bx0: p[0], by0: p[1], bx1: p[0] + 1, by1: p[1] + 1
+        t: 'prints', x: p[0] + 0.5, y: p[1] + 0.5, x1: x1t + 0.5, y1: y1t + 0.5, n: 2,
+        dx: alongX ? 1 : 0, dy: alongX ? 0 : 1, seed: 20 + n,
+        bx0: bx0, by0: by0, bx1: Math.max(p[0], x1t) + 1, by1: Math.max(p[1], y1t) + 1
       });
     });
     decals.forEach(function (d) {
@@ -1049,14 +1200,34 @@
     }
 
     computePatrols(tiles, solid, ents, start, map.spawns, w, h, mutator);
+    map.levelTheme = meta.levelTheme || (meta.levelId === 'random' ? 'asylum' : meta.levelId);
+    map.mutatorMeta = {
+      id: mutator,
+      speedScale: mutator === 'blitz' ? 1.12 : 1,
+      cdScale: mutator === 'blitz' ? 0.8 : 1,
+      ambushBonusGems: mutator === 'stealth' ? 1 : 0,
+      goldenChests: mutator === 'treasure' ? 2 : 0
+    };
+    if (meta.layoutArchetype != null) map.layoutArchetype = meta.layoutArchetype;
+    var signLines = SIGN_LINES[map.levelId] || SIGN_LINES.asylum;
+    var signN = 0, si2;
+    for (si2 = 0; si2 < map.ents.length; si2++) {
+      if (map.ents[si2].type !== 'sign') continue;
+      map.ents[si2].text = signLines[signN % signLines.length].replace(/\{need\}/g, String(map.bossNeed));
+      signN++;
+    }
     return map;
   }
 
   function generateRandom(seed) {
     var rng = mulberry32(seed);
+    var archetype = randInt(rng, 3);
+    var levelTheme = ['asylum', 'manor', 'clockwork'][randInt(rng, 3)];
     var lobbyCol = randInt(rng, 3);
     var directorCol = randInt(rng, 3);
-    var themes = shuffle(rng, ['pharmacy', 'basement', 'ward', 'library', 'kitchen', 'garden', 'archive']);
+    var themePool = ['pharmacy', 'basement', 'ward', 'library', 'kitchen', 'garden', 'archive'];
+    if (archetype === 2) themePool = themePool.filter(function (t) { return t !== 'garden'; });
+    var themes = shuffle(rng, themePool);
     var bossNeed = 18 + randInt(rng, 3);
     var gatePool = shuffle(rng, ['2', '3', '4', '5', '6', '7', '9']);
     var g = [], reserved = [], highway = [], y, x;
@@ -1079,12 +1250,16 @@
     }
     carve(3, 9, 33, 10);
     carve(3, 19, 33, 20);
-    carve(12, 9, 13, 20);
-    carve(24, 9, 25, 20);
+    if (archetype !== 2) {
+      carve(12, 9, 13, 20);
+      carve(24, 9, 25, 20);
+    }
     markHighway(3, 10, 33, 10);
     markHighway(3, 20, 33, 20);
-    markHighway(13, 9, 13, 20);
-    markHighway(25, 9, 25, 20);
+    if (archetype !== 2) {
+      markHighway(13, 9, 13, 20);
+      markHighway(25, 9, 25, 20);
+    }
 
     var rooms = [], bi, ci, ti = 0, gi = 0;
     for (bi = 0; bi < 3; bi++) for (ci = 0; ci < 3; ci++) {
@@ -1092,6 +1267,7 @@
       carve(room.x0, room.y0, room.x1, room.y1);
       if (bi === 2 && ci === lobbyCol) room.theme = 'lobby';
       else if (bi === 0 && ci === directorCol) room.theme = 'director';
+      else if (archetype === 2 && bi === 1 && ci === 1) room.theme = 'garden';
       else room.theme = themes[ti++];
       room.gate = room.theme === 'lobby' ? '1' : (room.theme === 'director' ? '8' : gatePool[gi++]);
       rooms.push(room);
@@ -1103,14 +1279,18 @@
     }
     function pickDoor(room) {
       var face, dx, dy;
+      if (archetype === 2 && room.band === 1 && room.col === 1) return { x: 18, y: 11, face: 'north' };
       if (room.theme === 'director') face = 'south';
       else if (room.theme === 'lobby' || room.band === 2) face = 'north';
       else if (room.band === 0) face = 'south';
       else {
         var faces = ['north', 'south'];
-        if (room.col === 0) faces.push('east');
-        else if (room.col === 2) faces.push('west');
-        else faces.push('west', 'east');
+        var lockNS = archetype === 2 || (archetype === 1 && room.col === 1);
+        if (!lockNS) {
+          if (room.col === 0) faces.push('east');
+          else if (room.col === 2) faces.push('west');
+          else faces.push('west', 'east');
+        }
         face = faces[randInt(rng, faces.length)];
       }
       if (face === 'south' || face === 'north') {
@@ -1139,6 +1319,19 @@
       g[door.y][door.x] = rooms[ri].gate;
       reserveAround(door.x, door.y);
     }
+    if (archetype === 1) {
+      for (y = 12; y <= 17; y++) {
+        if (g[y][14] === '#') g[y][14] = '.';
+        if (g[y][23] === '#') g[y][23] = '.';
+      }
+      for (ri = 0; ri < rooms.length; ri++) {
+        if (rooms[ri].band === 1 && rooms[ri].col === 1) {
+          rooms[ri].x0 = 12;
+          rooms[ri].x1 = 25;
+        }
+      }
+    }
+    if (archetype === 2) g[18][18] = '.';
 
     var lobby = null, director = null;
     for (ri = 0; ri < rooms.length; ri++) {
@@ -1157,12 +1350,31 @@
 
     function isOpenChar(ch) { return ch === '.' || ch === '~' || ch === ','; }
     function inRoom(room, tx, ty) { return tx >= room.x0 && tx <= room.x1 && ty >= room.y0 && ty <= room.y1; }
+    function pathAt(tx, ty) {
+      if (tx < 0 || ty < 0 || tx >= 36 || ty >= 30) return;
+      if (g[ty][tx] === '~' || g[ty][tx] === '.' || g[ty][tx] === ',') {
+        g[ty][tx] = ',';
+        reserved[ty][tx] = 1;
+      }
+    }
     for (ri = 0; ri < rooms.length; ri++) {
       var rm = rooms[ri];
       if (rm.theme !== 'garden') continue;
       for (y = rm.y0; y <= rm.y1; y++) for (x = rm.x0; x <= rm.x1; x++) {
-        if (g[y][x] !== '.') continue;
-        g[y][x] = (x === rm.door.x || y === rm.door.y) ? ',' : '~';
+        if (g[y][x] === '.') g[y][x] = '~';
+      }
+      var gcx = (rm.x0 + rm.x1) >> 1, gcy = (rm.y0 + rm.y1) >> 1;
+      for (x = rm.x0; x <= rm.x1; x++) pathAt(x, gcy);
+      for (y = rm.y0; y <= rm.y1; y++) pathAt(gcx, y);
+      var yA = rm.y0 + 1, yB = rm.y1 - 1, xA = rm.x0 + 1, xB = rm.x1 - 1;
+      if (yA < yB && xA < xB) {
+        for (x = xA; x <= xB; x++) { pathAt(x, yA); pathAt(x, yB); }
+        for (y = yA; y <= yB; y++) { pathAt(xA, y); pathAt(xB, y); }
+      }
+      if (rm.door.face === 'west' || rm.door.face === 'east') {
+        for (x = rm.x0; x <= rm.x1; x++) pathAt(x, rm.door.y);
+      } else {
+        for (y = rm.y0; y <= rm.y1; y++) pathAt(rm.door.x, y);
       }
     }
 
@@ -1216,9 +1428,10 @@
     var pocketOf = [];
     for (ri = 0; ri < rooms.length; ri++) pocketOf[ri] = pockets(rooms[ri]);
     for (ri = 0; ri < rooms.length; ri++) put(pocketOf[ri], 'c');
+    var propBook = THEME_PROPS_BY_LEVEL[levelTheme] || THEME_PROPS;
     var props, pi;
     for (ri = 0; ri < rooms.length; ri++) {
-      props = THEME_PROPS[rooms[ri].theme] || [];
+      props = propBook[rooms[ri].theme] || THEME_PROPS[rooms[ri].theme] || [];
       for (pi = 0; pi < props.length; pi++) put(pocketOf[ri], props[pi]);
     }
     var patientN = 1 + randInt(rng, 2);
@@ -1257,6 +1470,28 @@
     var extraL = 2;
     while (extraL > 0 && decor.length) if (put(decor, 'l')) extraL--;
     while (placedP < 1 && decor.length) if (put(decor, 'z')) placedP++;
+
+    function countPropChars() {
+      var n = 0, yy, xx;
+      for (yy = 0; yy < 30; yy++) for (xx = 0; xx < 36; xx++) if (PROPS[g[yy][xx]]) n++;
+      return n;
+    }
+    var extraChars = levelTheme === 'clockwork' ? ['G', 'W', 'N', 'B', 'k', 'x', 'y']
+      : (levelTheme === 'manor' ? ['C', 'A', 'h', 'o', 't', 'x', 'y'] : ['h', 't', 'x', 'y', 'o', 'k', 'd']);
+    var extraSpots = [];
+    for (y = 2; y < 28; y++) for (x = 2; x < 34; x++) {
+      if (reserved[y][x] || !isOpenChar(g[y][x])) continue;
+      if (y === 9 || y === 19 || x === 12 || x === 13 || x === 24 || x === 25) continue;
+      if (Math.max(Math.abs(x - px), Math.abs(y - py)) <= 2) continue;
+      extraSpots.push([x, y]);
+    }
+    shuffle(rng, extraSpots);
+    while (countPropChars() < 42 && extraSpots.length) {
+      var ep = extraSpots.pop();
+      if (!isOpenChar(g[ep[1]][ep[0]]) || reserved[ep[1]][ep[0]]) continue;
+      g[ep[1]][ep[0]] = extraChars[randInt(rng, extraChars.length)];
+      reserved[ep[1]][ep[0]] = 1;
+    }
 
     /* 所有实心家具放置完毕后，再挑选具备清晰直线巡逻空间的位置放小兵 */
     function clearSpan(tx, ty) {
@@ -1388,6 +1623,25 @@
       powerups.push({ tx: pwp[0], ty: pwp[1], power: pwOrder[pi] });
     }
 
+    var corrGemN = 3 + randInt(rng, 3);
+    var corrSpots = [], csi;
+    for (x = 3; x <= 33; x++) {
+      if (g[10][x] === '.' && highway[10][x]) corrSpots.push([x, 10]);
+      if (g[20][x] === '.' && highway[20][x]) corrSpots.push([x, 20]);
+    }
+    shuffle(rng, corrSpots);
+    var placedCG = 0;
+    for (csi = 0; csi < corrSpots.length && placedCG < corrGemN; csi++) {
+      var cs = corrSpots[csi], insideRoom = false, rr;
+      for (rr = 0; rr < rooms.length; rr++) {
+        if (inRoom(rooms[rr], cs[0], cs[1])) insideRoom = true;
+      }
+      if (insideRoom) continue;
+      g[cs[1]][cs[0]] = 'g';
+      reserved[cs[1]][cs[0]] = 1;
+      placedCG++;
+    }
+
     function gemSpots() {
       var list = [], yy, xx;
       for (ri = 0; ri < rooms.length; ri++) {
@@ -1452,20 +1706,30 @@
     for (si = 0; si < 3; si++) {
       decals.push({ t: 'stain', x: 4 + randInt(rng, 28) + 0.5, y: (si === 2 ? 20.4 : 10.4), r: 0.65 + (si % 2) * 0.15, seed: 7 + si * 2 });
     }
-    var prints = [];
-    var x0p = lobby.door.x, x1p = 13;
-    var xa = Math.min(x0p, x1p), xb = Math.max(x0p, x1p);
-    for (x = xa; x <= xb; x++) prints.push([x, 20]);
-    for (y = 19; y >= 10; y--) prints.push([13, y]);
-    xa = Math.min(13, director.door.x); xb = Math.max(13, director.door.x);
-    for (x = (director.door.x >= 13 ? xa : xb); director.door.x >= 13 ? x <= xb : x >= xa; x += (director.door.x >= 13 ? 1 : -1)) {
-      if (!(x === 13 && prints.length && prints[prints.length - 1][0] === 13 && prints[prints.length - 1][1] === 10)) prints.push([x, 10]);
+    var spineCands = archetype === 2 ? [18] : [13, 25];
+    var bestVx = spineCands[0], bestCost = 1e9, sci;
+    for (sci = 0; sci < spineCands.length; sci++) {
+      var vx = spineCands[sci];
+      var vcost = Math.abs(vx - lobby.door.x) + Math.abs(vx - director.door.x);
+      if (vcost < bestCost) { bestCost = vcost; bestVx = vx; }
     }
-    prints.push([director.door.x, 9]);
+    var prints = [];
+    function pushPrint(tx, ty) {
+      var last = prints[prints.length - 1];
+      if (last && last[0] === tx && last[1] === ty) return;
+      prints.push([tx, ty]);
+    }
+    var xDir = bestVx >= lobby.door.x ? 1 : -1;
+    for (x = lobby.door.x; xDir > 0 ? x <= bestVx : x >= bestVx; x += xDir) pushPrint(x, 20);
+    for (y = 19; y >= 10; y--) pushPrint(bestVx, y);
+    xDir = director.door.x >= bestVx ? 1 : -1;
+    for (x = bestVx; xDir > 0 ? x <= director.door.x : x >= director.door.x; x += xDir) pushPrint(x, 10);
+    pushPrint(director.door.x, 9);
 
     return {
       rows: rows, zones: zones, gateCfg: gateCfg, decals: decals, prints: prints,
-      bossNeed: bossNeed, portals: portals, powerups: powerups
+      bossNeed: bossNeed, portals: portals, powerups: powerups,
+      levelTheme: levelTheme, archetype: archetype
     };
   }
 
@@ -1477,7 +1741,8 @@
       try {
         var built = generateRandom(trySeed >>> 0);
         var map = parseLayout(built.rows, built.zones, built.gateCfg, built.decals, built.prints, {
-          levelId: 'random', levelName: '怪盗随机迷宫', seed: requested, mutator: mutator
+          levelId: 'random', levelName: '怪盗随机迷宫', seed: requested, mutator: mutator,
+          levelTheme: built.levelTheme, layoutArchetype: built.archetype
         }, {
           portals: built.portals,
           powerups: built.powerups
@@ -1510,7 +1775,7 @@
     }
     if (level.id === 'manor') {
       return parseLayout(MANOR_ROWS, MANOR_ZONES, MANOR_GATES, MANOR_DECALS, MANOR_PRINTS, {
-        levelId: 'manor', levelName: '迷雾古堡', seed: 0, mutator: mutator
+        levelId: 'manor', levelName: '迷雾古堡', seed: 0, mutator: mutator, levelTheme: 'manor'
       }, {
         portals: MANOR_PORTALS,
         powerups: MANOR_POWERUPS
@@ -1518,14 +1783,14 @@
     }
     if (level.id === 'clockwork') {
       return parseLayout(CLOCKWORK_ROWS, CLOCKWORK_ZONES, CLOCKWORK_GATES, CLOCKWORK_DECALS, CLOCKWORK_PRINTS, {
-        levelId: 'clockwork', levelName: '暗夜钟楼', seed: 0, mutator: mutator
+        levelId: 'clockwork', levelName: '暗夜钟楼', seed: 0, mutator: mutator, levelTheme: 'clockwork'
       }, {
         portals: CLOCKWORK_PORTALS,
         powerups: CLOCKWORK_POWERUPS
       });
     }
     return parseLayout(ROWS, ZONES, GATES, DECALS, PRINTS, {
-      levelId: 'asylum', levelName: '经典疯人院', seed: 0, mutator: mutator
+      levelId: 'asylum', levelName: '经典疯人院', seed: 0, mutator: mutator, levelTheme: 'asylum'
     }, {
       powerups: ASYLUM_POWERUPS
     });
