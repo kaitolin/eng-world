@@ -1783,15 +1783,14 @@
         if (msg.toId === Net.selfId && msg.toHints != null) hints = msg.toHints;
         refreshObjective();
       }
-      if (msg.morale && msg.toId === Net.selfId) {
-        moraleT = 3;
-        addFloat(player.x, player.y, '💖 收到队友鼓舞！移速提升！', '#f29bb5', 1.5);
-        burst(player.x, player.y, 1);
-      }
+      var gotMorale = !!(msg.morale && msg.toId === Net.selfId);
+      if (gotMorale) moraleT = 3;
       var targetEnt = msg.toId === Net.selfId ? player : peers[msg.toId];
       if (targetEnt) {
         burst(targetEnt.x, targetEnt.y, 1);
-        addFloat(targetEnt.x, targetEnt.y, msg.giftHint ? '💖💡 收到提示卡！' : '💖 收到应援！', '#f29bb5', 1.4);
+        addFloat(targetEnt.x, targetEnt.y,
+          gotMorale ? '💖 队友鼓舞！移速提升！' : (msg.giftHint ? '💖💡 收到提示卡！' : '💖 收到应援！'),
+          '#f29bb5', gotMorale ? 1.5 : 1.4);
       }
       UI.toast(msg.giftHint
         ? ('💖 ' + msg.fromName + ' 为 ' + msg.toName + ' 应援并赠送 1 张提示卡！')
