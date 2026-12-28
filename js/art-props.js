@@ -195,6 +195,101 @@
       S.shape(g, [[-19, -52], [19, -54], [20, -32], [-18, -30]], { fill: '#e2c08f', seed: 192, width: 1.5, blots: 2 });
       ln(g, [-10, -42], [8, -43], { width: 1.6, seed: 193, passes: 1 });
       S.line(g, [[3, -47], [9, -43], [3, -39]], { width: 1.6, seed: 194, passes: 1 });
+    } },
+    candelabra: { h: 150, ay: 118, draw: function (g) {
+      box(g, -0.16, -0.16, 0.16, 0.16, 0, 4, { top: '#3a3548', left: '#2e2a3c', right: '#241f30', seed: 201, blots: 1 });
+      ln(g, [0, -4], [0, -52], { ink: '#2b2438', width: 2.6, seed: 202, passes: 1 });
+      ln(g, [-16, -46], [16, -48], { ink: '#2b2438', width: 2.2, seed: 203, passes: 1 });
+      ln(g, [0, -50], [0, -62], { ink: '#2b2438', width: 2, seed: 204, passes: 1 });
+      [[-16, -46], [16, -48], [0, -62]].forEach(function (c, i) {
+        ln(g, [c[0], c[1]], [c[0], c[1] - 10], { ink: '#f4efe4', width: 3.2, seed: 210 + i, passes: 1 });
+        S.shape(g, [[c[0] - 3, c[1] - 10], [c[0], c[1] - 22], [c[0] + 3, c[1] - 10]], { fill: '#ffe08a', seed: 220 + i, smooth: true, width: 1, passes: 1, wash: false });
+        S.ellipse(g, c[0], c[1] - 18, 2.2, 3.2, { fill: '#fff6d0', ink: false, wash: false, seed: 230 + i });
+      });
+    } },
+    armor: { h: 150, ay: 116, draw: function (g) {
+      box(g, -0.2, -0.16, 0.2, 0.16, 0, 6, { top: '#6a5438', left: '#5a4630', right: '#463828', seed: 241, blots: 1 });
+      ln(g, [0, -6], [0, -58], { ink: '#4a4030', width: 2, seed: 242, passes: 1 });
+      S.shape(g, [[-12, -18], [-14, -40], [0, -48], [14, -40], [12, -18], [0, -12]], { fill: '#c5ccd6', seed: 243, smooth: true, width: 1.4, blots: 2 });
+      S.shape(g, [[-6, -22], [0, -36], [6, -22], [0, -16]], { fill: '#e8eef6', ink: false, wash: false, alpha: 0.7, seed: 244 });
+      S.ellipse(g, 0, -52, 8, 9, { fill: '#b7c0cc', seed: 245, smooth: true, width: 1.3, blots: 1 });
+      S.shape(g, [[-10, -58], [-6, -70], [8, -68], [11, -54]], { fill: '#8a7048', seed: 246, width: 1.2, blots: 1 });
+      ln(g, [-18, -28], [-12, -22], { ink: '#9aa3b0', width: 3, seed: 247, passes: 1 });
+      ln(g, [18, -30], [12, -22], { ink: '#9aa3b0', width: 3, seed: 248, passes: 1 });
+      S.ellipse(g, 0, -34, 2.4, 2.4, { fill: '#e6b84a', ink: false, wash: false, seed: 249 });
+    } },
+    cauldron: { h: 110, ay: 82, draw: function (g) {
+      ln(g, [-16, 2], [-8, -10], { ink: '#3a3548', width: 2.4, seed: 251, passes: 1 });
+      ln(g, [16, 2], [8, -10], { ink: '#3a3548', width: 2.4, seed: 252, passes: 1 });
+      ln(g, [0, 4], [0, -8], { ink: '#3a3548', width: 2.4, seed: 253, passes: 1 });
+      S.shape(g, [[-18, -8], [-16, -28], [-8, -34], [0, -36], [10, -34], [18, -26], [16, -8], [0, -2]], { fill: '#3c4658', seed: 254, smooth: true, width: 1.4, blots: 2 });
+      S.ellipse(g, 0, -30, 14, 6, { fill: '#2a3144', seed: 255, smooth: true, width: 1.2, blots: 1 });
+      S.ellipse(g, -2, -34, 10, 4.5, { fill: '#7a4ea8', seed: 256, smooth: true, ink: false, alpha: 0.9 });
+      S.ellipse(g, 4, -36, 5, 2.4, { fill: '#5ec8c0', ink: false, wash: false, alpha: 0.85, seed: 257 });
+      [[-4, -42], [3, -48], [-1, -54], [6, -44]].forEach(function (p, i) {
+        S.ellipse(g, p[0], p[1], 2.2, 2.6, { fill: i % 2 ? '#c9a0e8' : '#8ee0d8', ink: false, wash: false, seed: 260 + i });
+      });
+    } },
+    organ: { h: 160, ay: 128, draw: function (g) {
+      var b = box(g, -0.42, -0.22, 0.42, 0.22, 0, 28, { top: '#5c3a32', left: '#4a2e28', right: '#3a241f', seed: 271 });
+      var pipes = [-14, -8, -2, 4, 10, 15];
+      pipes.forEach(function (px, i) {
+        var ph = 34 + (i % 3) * 12;
+        ln(g, [px, -28], [px, -28 - ph], { ink: i % 2 ? '#f0d78a' : '#e6c56a', width: 3.4, seed: 280 + i, passes: 1 });
+        S.ellipse(g, px, -30 - ph, 3.2, 2, { fill: '#fff1c2', ink: false, wash: false, seed: 290 + i });
+      });
+      ln(g, b.L(0.08, 0.35), b.L(0.92, 0.35), { ink: '#f4efe4', width: 1.2, seed: 274, passes: 1 });
+      ln(g, b.L(0.15, 0.55), b.L(0.85, 0.55), { ink: '#2b2238', width: 1.4, seed: 275, passes: 1 });
+      for (var k = 0; k < 6; k++) {
+        ln(g, b.L(0.18 + k * 0.1, 0.48), b.L(0.18 + k * 0.1, 0.62), { ink: '#fbfaf5', width: 1, seed: 276 + k, passes: 1 });
+      }
+    } },
+    gear: { h: 120, ay: 90, draw: function (g) {
+      box(g, -0.22, -0.18, 0.22, 0.18, 0, 10, { top: '#8a6840', left: '#6e5234', right: '#5a422c', seed: 301, blots: 1 });
+      S.ellipse(g, -6, -28, 16, 16, { fill: '#e0a84a', seed: 302, smooth: true, width: 1.4, blots: 2 });
+      S.ellipse(g, -6, -28, 6, 6, { fill: '#5a4632', seed: 303, smooth: true, width: 1.1, blots: 1 });
+      for (var i = 0; i < 8; i++) {
+        var a = (i / 8) * 6.2832;
+        S.shape(g, [
+          [-6 + Math.cos(a) * 12, -28 + Math.sin(a) * 12],
+          [-6 + Math.cos(a + 0.18) * 20, -28 + Math.sin(a + 0.18) * 20],
+          [-6 + Math.cos(a - 0.18) * 20, -28 + Math.sin(a - 0.18) * 20]
+        ], { fill: i % 2 ? '#c9843a' : '#f0c56a', seed: 310 + i, width: 0.8, passes: 1, wash: false });
+      }
+      S.ellipse(g, 12, -18, 10, 10, { fill: '#b87333', seed: 320, smooth: true, width: 1.3, blots: 1 });
+      S.ellipse(g, 12, -18, 3.5, 3.5, { fill: '#4a3828', ink: false, wash: false, seed: 321 });
+    } },
+    clock: { h: 160, ay: 126, draw: function (g) {
+      box(g, -0.2, -0.16, 0.2, 0.16, 0, 8, { top: '#4a3828', left: '#3a2c20', right: '#2c2218', seed: 331, blots: 1 });
+      var b = box(g, -0.2, -0.14, 0.2, 0.14, 8, 78, { top: '#6b4a32', left: '#5a3c2a', right: '#463022', seed: 332 });
+      S.ellipse(g, 0, -58, 13, 13, { fill: '#f6edd4', seed: 333, smooth: true, width: 1.4, blots: 1 });
+      S.ellipse(g, 0, -58, 11, 11, { fill: '#fffaf0', ink: false, wash: false, seed: 334 });
+      ln(g, [0, -58], [0, -66], { ink: '#2b2238', width: 1.6, seed: 335, passes: 1 });
+      ln(g, [0, -58], [6, -54], { ink: '#2b2238', width: 1.6, seed: 336, passes: 1 });
+      S.ellipse(g, 0, -58, 1.6, 1.6, { fill: '#e6b84a', ink: false, wash: false, seed: 337 });
+      S.shape(g, [[-8, -86], [0, -98], [8, -86], [0, -80]], { fill: '#e6b84a', seed: 338, width: 1.2, blots: 1 });
+      quadOn(g, b, 0, 0.35, 0.15, 0.65, 0.42, '#f2d48a', 0.9);
+    } },
+    pendulum: { h: 160, ay: 124, draw: function (g) {
+      box(g, -0.28, -0.12, -0.16, 0.12, 0, 70, { top: '#8a7048', left: '#6e5838', right: '#5a4630', seed: 341, blots: 1 });
+      box(g, 0.16, -0.12, 0.28, 0.12, 0, 70, { top: '#8a7048', left: '#6e5838', right: '#5a4630', seed: 342, blots: 1 });
+      S.shape(g, [[-16, -62], [-12, -78], [0, -88], [12, -78], [16, -62], [0, -70]], { fill: '#c4a15a', seed: 343, smooth: true, width: 1.4, blots: 2 });
+      ln(g, [0, -78], [8, -36], { ink: '#e6c56a', width: 1.8, seed: 344, passes: 1 });
+      S.ellipse(g, 8, -30, 7, 9, { fill: '#d7a441', seed: 345, smooth: true, width: 1.3, blots: 1 });
+      S.ellipse(g, 6, -33, 2.2, 2.6, { fill: '#fff1c2', ink: false, wash: false, seed: 346 });
+      S.ellipse(g, 0, 2, 18, 6, { fill: '#5a4634', seed: 347, smooth: true, width: 1.2, blots: 1 });
+    } },
+    workbench: { h: 110, ay: 84, draw: function (g) {
+      box(g, -0.46, -0.28, -0.34, -0.16, 0, 20, { top: '#6b4a32', left: '#5a3c2a', right: '#463022', seed: 351, blots: 1 });
+      box(g, 0.34, -0.28, 0.46, -0.16, 0, 20, { top: '#6b4a32', left: '#5a3c2a', right: '#463022', seed: 352, blots: 1 });
+      box(g, -0.46, 0.16, -0.34, 0.28, 0, 20, { top: '#6b4a32', left: '#5a3c2a', right: '#463022', seed: 353, blots: 1 });
+      var top = box(g, -0.48, -0.32, 0.48, 0.32, 20, 26, { top: '#a67c4a', left: '#8a6238', right: '#6e4e2c', seed: 354 });
+      S.shape(g, [P(-0.3, -0.15, 26), P(0.05, -0.18, 26), P(0.08, 0.05, 26), P(-0.28, 0.08, 26)], { fill: '#d5e4ef', seed: 355, width: 1, passes: 1, blots: 1 });
+      ln(g, P(-0.22, -0.08, 26), P(-0.05, -0.02, 26), { ink: '#2a4a62', width: 1, seed: 356, passes: 1 });
+      S.ellipse(g, 12, -30, 5, 3, { fill: '#e0a84a', seed: 357, smooth: true, width: 1, passes: 1, blots: 1 });
+      S.ellipse(g, 16, -24, 3.5, 3.5, { fill: '#c9843a', seed: 358, smooth: true, width: 1, passes: 1, wash: false });
+      ln(g, [8, -22], [18, -34], { ink: '#4a4038', width: 1.4, seed: 359, passes: 1 });
+      quadOn(g, top, 0, 0.15, 0.2, 0.4, 0.85, '#6e5234', 0.35);
     } }
   };
 
@@ -235,7 +330,8 @@
 
   /* ---------- 铁门 ---------- */
   /* dir='x'：墙沿 x 方向（通道沿 y）；dir='y'：墙沿 y 方向（通道沿 x） */
-  function paintGate(g, dir, open, seed) {
+  function paintGate(g, dir, open, seed, variant) {
+    variant = variant || 'normal';
     function post(a) {
       var c = dir === 'x' ? [a, 0] : [0, a];
       box(g, c[0] - 0.06, c[1] - 0.06, c[0] + 0.06, c[1] + 0.06, 0, 52, { top: '#6a6480', left: '#4a4460', right: '#3d3850', seed: seed + (a > 0 ? 1 : 2), blots: 1 });
@@ -253,9 +349,31 @@
       ln(g, P(q[0], q[1], 46), P(q2[0], q2[1], 46), { width: 2.6, seed: seed + 20, passes: 1 });
       ln(g, P(q[0], q[1], 22), P(q2[0], q2[1], 22), { width: 2, seed: seed + 21, passes: 1 });
       var c0 = P(0, 0, 24);
-      S.line(g, [[c0[0] - 4, c0[1] - 8], [c0[0] - 4, c0[1] - 13], [c0[0], c0[1] - 16], [c0[0] + 4, c0[1] - 13], [c0[0] + 4, c0[1] - 8]], { width: 2, seed: seed + 31, passes: 1 });
-      S.ellipse(g, c0[0], c0[1], 8, 9, { fill: '#f2b84b', seed: seed + 30, smooth: true, width: 1.4, blots: 1 });
-      S.text(g, '?', c0[0], c0[1] + 1, { size: 11, color: '#2b2238' });
+      if (variant === 'boss') {
+        S.shape(g, [[c0[0], c0[1] - 22], [c0[0] + 10, c0[1] - 8], [c0[0], c0[1] + 4], [c0[0] - 10, c0[1] - 8]], { fill: '#f2c84b', seed: seed + 30, width: 1.5, blots: 1 });
+        S.shape(g, [[c0[0], c0[1] - 16], [c0[0] + 6, c0[1] - 8], [c0[0], c0[1] - 1], [c0[0] - 6, c0[1] - 8]], { fill: '#9b6ad6', seed: seed + 31, width: 1.2, blots: 1 });
+        star(g, c0[0], c0[1] - 24, 4, '#fff6d0', seed + 32);
+      } else if (variant === 'garden') {
+        S.ellipse(g, c0[0], c0[1] - 2, 9, 10, { fill: '#6f9f55', seed: seed + 30, smooth: true, width: 1.3, blots: 1 });
+        leaf(g, c0[0] - 2, c0[1] - 6, -50, 12, 4, '#8fc46a', seed + 31);
+        leaf(g, c0[0] + 2, c0[1] - 4, 30, 11, 4, '#5f8f45', seed + 32);
+      } else if (variant === 'secret') {
+        S.shape(g, [[c0[0] - 9, c0[1] + 8], [c0[0] + 9, c0[1] + 8], [c0[0] + 9, c0[1] - 16], [c0[0] - 9, c0[1] - 16]], { fill: '#8a6238', seed: seed + 30, width: 1.3, blots: 1 });
+        S.ellipse(g, c0[0], c0[1] - 4, 4, 4.5, { fill: '#e6c56a', seed: seed + 31, smooth: true, width: 1.1, blots: 1 });
+        ln(g, [c0[0] - 7, c0[1] - 14], [c0[0] + 7, c0[1] - 14], { ink: '#e6c56a', width: 1.6, seed: seed + 32, passes: 1 });
+      } else {
+        S.line(g, [[c0[0] - 4, c0[1] - 8], [c0[0] - 4, c0[1] - 13], [c0[0], c0[1] - 16], [c0[0] + 4, c0[1] - 13], [c0[0] + 4, c0[1] - 8]], { width: 2, seed: seed + 31, passes: 1 });
+        S.ellipse(g, c0[0], c0[1], 8, 9, { fill: '#f2b84b', seed: seed + 30, smooth: true, width: 1.4, blots: 1 });
+        S.text(g, '?', c0[0], c0[1] + 1, { size: 11, color: '#2b2238' });
+      }
+      if (variant === 'boss') {
+        var crest = P(0, 0, 50);
+        S.shape(g, [[crest[0] - 16, crest[1] + 4], [crest[0], crest[1] - 10], [crest[0] + 16, crest[1] + 4]], { fill: '#6a48b8', seed: seed + 33, width: 1.3, blots: 1 });
+        ln(g, P(far, 0, 46), P(near, 0, 50), { ink: '#f2c84b', width: 2.2, seed: seed + 34, passes: 1 });
+      } else if (variant === 'garden') {
+        leaf(g, -18, -36, -120, 14, 5, '#6fae58', seed + 35);
+        leaf(g, 16, -34, -40, 13, 5, '#558f45', seed + 36);
+      }
     } else {
       for (var si = 0; si < 2; si++) {
         var sd = si ? 1 : -1;
@@ -269,22 +387,34 @@
     }
     post(near);
   }
-  function gateSprite(dir, open) {
-    return cached('gate|' + dir + '|' + (open ? 1 : 0), 100, 130, 50, 100, function (g) {
-      paintGate(g, dir, open, 700 + (open ? 50 : 0));
+  function gateSprite(dir, open, variant) {
+    var v = (variant === 'boss' || variant === 'garden' || variant === 'secret') ? variant : 'normal';
+    return cached('gate|' + dir + '|' + (open ? 1 : 0) + '|' + v, 100, 130, 50, 100, function (g) {
+      paintGate(g, dir, open, 700 + (open ? 50 : 0) + v.length * 3, v);
     });
   }
 
   /* ---------- 宝箱 ---------- */
-  function paintChest(g, open, seed) {
-    var b = box(g, -0.3, -0.2, 0.3, 0.2, 0, 15, { top: '#b98a55', left: '#a8754a', right: '#8c6240', seed: seed });
-    quadOn(g, b, 0, 0.42, 0, 0.58, 1, '#f2b84b', 0.9);
-    quadOn(g, b, 1, 0.42, 0, 0.58, 1, '#e0a53a', 0.9);
+  function paintChest(g, open, seed, golden) {
+    var body = golden ? '#e6b23a' : '#b98a55';
+    var side = golden ? '#c9922a' : '#a8754a';
+    var dark = golden ? '#a87420' : '#8c6240';
+    var lid = golden ? '#f6d56a' : '#c9905c';
+    var trim = golden ? '#fff1c2' : '#f2b84b';
+    var b = box(g, -0.3, -0.2, 0.3, 0.2, 0, 15, { top: body, left: side, right: dark, seed: seed });
+    quadOn(g, b, 0, 0.42, 0, 0.58, 1, trim, 0.9);
+    quadOn(g, b, 1, 0.42, 0, 0.58, 1, golden ? '#e6c56a' : '#e0a53a', 0.9);
+    if (golden) {
+      star(g, -16, -6, 3, '#fff6d0', seed + 14);
+      star(g, 15, -4, 2.6, '#9b8cd6', seed + 16);
+      S.ellipse(g, 0, -2, 2.2, 2.2, { fill: '#7fd0c8', ink: false, wash: false, seed: seed + 18 });
+    }
     if (!open) {
-      var l = box(g, -0.31, -0.21, 0.31, 0.21, 15, 26, { top: '#c9905c', left: '#a8754a', right: '#8c6240', seed: seed + 3 });
-      quadOn(g, l, 0, 0.42, 0, 0.58, 1, '#f2b84b', 0.9);
-      quadOn(g, l, 1, 0.42, 0, 0.58, 1, '#e0a53a', 0.9);
-      S.shape(g, [b.L(0.42, 0.02), b.L(0.58, 0.02), b.L(0.58, 0.42), b.L(0.42, 0.42)], { fill: '#f2b84b', seed: seed + 4, width: 1, passes: 1, wash: false });
+      var l = box(g, -0.31, -0.21, 0.31, 0.21, 15, 26, { top: lid, left: side, right: dark, seed: seed + 3 });
+      quadOn(g, l, 0, 0.42, 0, 0.58, 1, trim, 0.9);
+      quadOn(g, l, 1, 0.42, 0, 0.58, 1, golden ? '#e6c56a' : '#e0a53a', 0.9);
+      S.shape(g, [b.L(0.42, 0.02), b.L(0.58, 0.02), b.L(0.58, 0.42), b.L(0.42, 0.42)], { fill: trim, seed: seed + 4, width: 1, passes: 1, wash: false });
+      if (golden) star(g, 0, -22, 3.4, '#ffffff', seed + 19);
     } else {
       S.shape(g, [P(-0.31, -0.21, 15), P(0.31, -0.21, 15), P(0.31, -0.34, 42), P(-0.31, -0.34, 42)], { fill: '#8c6240', seed: seed + 5, width: 1.4, blots: 1 });
       S.ellipse(g, 0, -17, 14, 6, { fill: '#ffe08a', seed: seed + 6, smooth: true, ink: false, blots: 1 });
@@ -293,9 +423,9 @@
       star(g, 1, -19, 2.5, '#ffffff', seed + 11);
     }
   }
-  function chestSprite(open) {
-    return cached('chest|' + (open ? 1 : 0), 90, 96, 45, 66, function (g) {
-      paintChest(g, open, 800);
+  function chestSprite(open, golden) {
+    return cached('chest|' + (open ? 1 : 0) + '|' + (golden ? 1 : 0), 90, 96, 45, 66, function (g) {
+      paintChest(g, open, 800, !!golden);
     });
   }
 

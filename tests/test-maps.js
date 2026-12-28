@@ -4,6 +4,8 @@
 'use strict';
 
 var assert = require('assert');
+var fs = require('fs');
+var path = require('path');
 var EG = require('../js/map.js');
 
 var failed = 0;
@@ -106,6 +108,91 @@ function reachable(map) {
     }
   }
   return reach;
+}
+
+function beforeBossReach(map) {
+  var w = map.w, h = map.h;
+  var blocked = new Uint8Array(w * h);
+  var g8 = map.gates && map.gates['8'];
+  var i;
+  if (g8) for (i = 0; i < g8.tiles.length; i++) blocked[g8.tiles[i].ty * w + g8.tiles[i].tx] = 1;
+  var reach = new Uint8Array(w * h);
+  var sx = Math.floor(map.start.x), sy = Math.floor(map.start.y);
+  if (!walkableAt(map, sx, sy) || blocked[sy * w + sx]) return reach;
+  var q = [sy * w + sx], qi = 0, nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  reach[q[0]] = 1;
+  while (qi < q.length) {
+    var c = q[qi++], cx = c % w, cy = (c / w) | 0, k;
+    for (k = 0; k < 4; k++) {
+      var nx = cx + nb[k][0], ny = cy + nb[k][1];
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      var ni = ny * w + nx;
+      if (reach[ni] || blocked[ni] || !walkableAt(map, nx, ny)) continue;
+      reach[ni] = 1;
+      q.push(ni);
+    }
+  }
+  return reach;
+}
+
+function preBossGemValue(map) {
+  var reach = beforeBossReach(map);
+  var w = map.w, n = 0, i, e, k;
+  var nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (i = 0; i < map.ents.length; i++) {
+    e = map.ents[i];
+    if (e.type === 'gem') {
+      if (reach[e.ty * w + e.tx]) n++;
+    } else if (e.type === 'chest') {
+      var ok = !!reach[e.ty * w + e.tx];
+      for (k = 0; k < 4 && !ok; k++) {
+        var ax = e.tx + nb[k][0], ay = e.ty + nb[k][1];
+        if (ax >= 0 && ay >= 0 && ax < map.w && ay < map.h && reach[ay * w + ax]) ok = true;
+      }
+      if (ok) n += 2;
+    }
+  }
+  return n;
+}
+
+function countProps(map) {
+  var n = 0, i;
+  for (i = 0; i < map.ents.length; i++) if (map.ents[i].type.indexOf('prop:') === 0) n++;
+  return n;
+}
+
+function hasHospital(map) {
+  var i, t;
+  for (i = 0; i < map.ents.length; i++) {
+    t = map.ents[i].type;
+    if (t === 'prop:bed' || t === 'prop:wheelchair' || t === 'prop:iv') return true;
+  }
+  return false;
+}
+
+function signsSpeak(map) {
+  var i, e, n = 0, any = false;
+  for (i = 0; i < map.ents.length; i++) {
+    e = map.ents[i];
+    if (e.type !== 'sign') continue;
+    n++;
+    if (!e.text || e.text.length < 8) return false;
+    if (e.text.indexOf(String(map.bossNeed)) >= 0 || e.text.indexOf('传送') >= 0 || e.text.indexOf('宝石') >= 0) any = true;
+  }
+  return n >= 1 && any;
+}
+
+function structArch(map) {
+  function open(x, y) {
+    var t = map.tiles[y * 36 + x];
+    return t !== 0 && t !== 2;
+  }
+  var both14 = open(14, 13) && open(14, 16);
+  var t18 = map.tiles[14 * 36 + 18];
+  if (both14) return 1;
+  if (!open(13, 15) && (t18 === 3 || t18 === 4)) return 2;
+  if (open(13, 15)) return 0;
+  return -1;
 }
 
 function adjacentReachable(map, reach, tx, ty) {
@@ -269,12 +356,22 @@ function assertSolvable(map, label, gemMargin, expectMutator) {
   var outsideGems = nonBossGemValue(map);
   check(gems >= map.bossNeed + gemMargin, label + ' 宝石 ' + gems + ' >= bossNeed ' + map.bossNeed + ' + ' + gemMargin);
   check(outsideGems >= map.bossNeed, label + ' Boss 门外可收集宝石 ' + outsideGems + ' >= bossNeed ' + map.bossNeed);
+  var preBoss = preBossGemValue(map);
+  check(preBoss >= map.bossNeed, label + ' 不穿过 8 号门可收集 ' + preBoss + ' >= bossNeed ' + map.bossNeed);
+  var preReach = beforeBossReach(map);
+  var portalPastBoss = 0;
+  for (i = 0; i < map.ents.length; i++) {
+    e = map.ents[i];
+    if (e.type === 'portal' && !preReach[e.ty * map.w + e.tx]) portalPastBoss++;
+  }
+  check(portalPastBoss === 0, label + ' 传送阵不在 8 号门之后（' + portalPastBoss + '）');
 
   var d;
   for (d = 0; d < map.decals.length; d++) {
     var dec = map.decals[d];
     if (dec.t === 'prints') {
       check(isFinite(dec.x) && isFinite(dec.y) && isFinite(dec.x1) && isFinite(dec.y1), label + ' 脚印坐标不是 NaN');
+      check(dec.x !== dec.x1 || dec.y !== dec.y1, label + ' 脚印有实际步幅');
     }
     if (dec.t === 'rug') check(isFinite(dec.x0) && isFinite(dec.y0) && isFinite(dec.x1) && isFinite(dec.y1), label + ' 地毯坐标完整');
   }
@@ -301,6 +398,12 @@ function assertMutatorsFor(levelId, seed, label) {
   check(countType(trs, 'chest') > countType(std, 'chest'), label + ' treasure 宝箱增加');
   check(countType(trs, 'powerup') > countType(std, 'powerup'), label + ' treasure 道具增加');
   check(gemValue(trs) > gemValue(std), label + ' treasure 总宝石收益增加');
+  var gold = 0, gi;
+  for (gi = 0; gi < trs.ents.length; gi++) if (trs.ents[gi].type === 'chest' && trs.ents[gi].golden) gold++;
+  check(gold === 2, label + ' treasure 恰好 2 个金箱（' + gold + '）');
+  check(trs.mutatorMeta && trs.mutatorMeta.id === 'treasure' && trs.mutatorMeta.goldenChests === 2, label + ' treasure mutatorMeta');
+  check(stl.mutatorMeta && stl.mutatorMeta.ambushBonusGems === 1 && stl.mutatorMeta.speedScale === 1, label + ' stealth mutatorMeta');
+  check(blz.mutatorMeta && blz.mutatorMeta.speedScale === 1.12 && blz.mutatorMeta.cdScale === 0.8 && blz.mutatorMeta.goldenChests === 0, label + ' blitz mutatorMeta');
 
   check(heavyZoneCount(stl) > heavyZoneCount(std), label + ' stealth 浓雾范围扩大');
   check(countType(stl, 'minion') >= countType(std, 'minion') + 2, label + ' stealth 增加巡逻小兵');
@@ -410,6 +513,18 @@ console.log('clockwork gems=' + cwGems + ' bossNeed=' + clockwork.bossNeed +
   ' powerups=' + countType(clockwork, 'powerup') + ' chests=' + countType(clockwork, 'chest') +
   ' gates=' + Object.keys(clockwork.gates).length);
 
+function tileSkel(map) {
+  var s = '', i;
+  for (i = 0; i < map.tiles.length; i++) s += (map.tiles[i] === 0 || map.tiles[i] === 2) ? '#' : '.';
+  return s;
+}
+check(tileSkel(manor) !== tileSkel(clockwork), '古堡与钟楼走廊骨架不同');
+check(manor.tiles[4 * 36 + 11] === 2 && clockwork.tiles[4 * 36 + 11] !== 0 && clockwork.tiles[4 * 36 + 11] !== 2, '钟楼竖井穿过古堡对应的墙');
+check(!hasHospital(manor) && !hasHospital(clockwork), '古堡与钟楼没有病床、轮椅、输液架');
+check(classic.levelTheme === 'asylum' && manor.levelTheme === 'manor' && clockwork.levelTheme === 'clockwork', '固定关卡 levelTheme');
+check(manor.mutatorMeta && manor.mutatorMeta.id === 'standard' && manor.mutatorMeta.goldenChests === 0, '古堡 mutatorMeta');
+check(signsSpeak(classic) && signsSpeak(manor) && signsSpeak(clockwork), '路牌写着本关提示');
+
 /* ---------- 5. 关卡 4：怪盗随机迷宫（50 种子 × 4 变异规则） ---------- */
 var sigs = {};
 var lobbyXs = {};
@@ -464,6 +579,49 @@ check(Object.keys(styleSigs).length >= 10, '房间主题组合足够多样（' +
 check(Object.keys(gemSigs).length >= 20, '宝石分布足够多样（' + Object.keys(gemSigs).length + '）');
 check(Object.keys(portalSigs).length >= 20, '传送阵分布足够多样（' + Object.keys(portalSigs).length + '）');
 check(uniqueLayout >= 20, '布局签名足够多样（' + uniqueLayout + '）');
+
+var archSeen = {};
+var placedProps = {};
+function noteProps(map) {
+  var i, e;
+  for (i = 0; i < map.ents.length; i++) {
+    e = map.ents[i];
+    if (e.type.indexOf('prop:') === 0) placedProps[e.type.slice(5)] = 1;
+  }
+}
+noteProps(classic);
+noteProps(manor);
+noteProps(clockwork);
+for (s = 1; s <= 60; s++) {
+  var rm = EG.parseMap('random', s);
+  var sa = structArch(rm);
+  archSeen[sa] = (archSeen[sa] || 0) + 1;
+  check(rm.layoutArchetype === sa && sa >= 0 && sa <= 2, '随机 ' + s + ' 骨架原型 ' + rm.layoutArchetype + '/' + sa);
+  check(rm.levelTheme === 'asylum' || rm.levelTheme === 'manor' || rm.levelTheme === 'clockwork', '随机 ' + s + ' levelTheme ' + rm.levelTheme);
+  var cg = 0, pc = 0, ei2, re;
+  for (ei2 = 0; ei2 < rm.ents.length; ei2++) {
+    re = rm.ents[ei2];
+    if (re.type === 'gem' && rm.floorStyle[re.ty * 36 + re.tx] === 'corridor') cg++;
+    if (re.type.indexOf('prop:') === 0) pc++;
+  }
+  check(cg >= 3 && cg <= 5, '随机 ' + s + ' 走廊宝石 ' + cg);
+  check(pc >= 40, '随机 ' + s + ' 道具不少于 40（' + pc + '）');
+  check(signsSpeak(rm), '随机 ' + s + ' 路牌文字');
+  if (rm.levelTheme !== 'asylum') check(!hasHospital(rm), '随机 ' + s + ' 非疯人院主题无医院家具');
+  noteProps(rm);
+}
+check(archSeen[0] && archSeen[1] && archSeen[2], '种子 1..60 覆盖三种走廊原型（' + JSON.stringify(archSeen) + '）');
+
+var artSrc = fs.readFileSync(path.join(__dirname, '../js/art-props.js'), 'utf8');
+var mapSrc = fs.readFileSync(path.join(__dirname, '../js/map.js'), 'utf8');
+var tileSrc = fs.readFileSync(path.join(__dirname, '../js/art-tiles.js'), 'utf8');
+check(mapSrc.indexOf('</script') < 0 && tileSrc.indexOf('</script') < 0 && artSrc.indexOf('</script') < 0, '地图脚本不含 script 结束标签');
+['candelabra', 'armor', 'cauldron', 'organ', 'gear', 'clock', 'pendulum', 'workbench'].forEach(function (name) {
+  check(artSrc.indexOf(name + ':') >= 0, '新道具已绘制 ' + name);
+});
+Object.keys(placedProps).forEach(function (name) {
+  check(artSrc.indexOf(name + ':') >= 0, '已放置的道具有画面 ' + name);
+});
 
 /* ---------- 6. 纯净性 & 边界种子校验 ---------- */
 var again = EG.parseMap();
