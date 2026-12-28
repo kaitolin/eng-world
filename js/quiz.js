@@ -73,7 +73,7 @@
     return false;
   }
   function normalizeTier(tier) {
-    if (tier === 'easy' || tier === 'normal' || tier === 'hard' || tier === 'boss') return tier;
+    if (tier === 'easy' || tier === 'normal' || tier === 'hard' || tier === 'boss' || tier === 'boss2') return tier;
     return 'normal';
   }
   function zhTokens(zh) {
@@ -208,8 +208,8 @@
       if (!w.p && len <= 5) wt *= 2.3;
       else if (!w.p && len <= 7) wt *= 1.25;
       else if (w.p || len >= 9) wt *= 0.35;
-    } else if (tier === 'hard' || tier === 'boss') {
-      var mult = tier === 'boss' ? 1.35 : 1.0;
+    } else if (tier === 'hard' || tier === 'boss' || tier === 'boss2') {
+      var mult = tier === 'boss2' ? 1.45 : (tier === 'boss' ? 1.35 : 1.0);
       if (s.b > 0) wt += (5.0 + Math.min(s.b, 4) * 1.6) * mult;
       if (s.b > 0 && st === 0) wt += 3.2 * mult;
       if (stars === 1) wt += 2.6;
@@ -316,13 +316,49 @@
     easy:   ['en2zh', 'pic', 'zh2en'],
     normal: ['en2zh', 'zh2en', 'pic', 'listen', 'spell'],
     hard:   ['spell', 'fill', 'listen', 'sort', 'zh2en', 'en2zh'],
-    boss:   ['sort', 'spell', 'fill', 'listen', 'zh2en', 'en2zh']
+    boss:   ['sort', 'spell', 'fill', 'listen', 'zh2en', 'en2zh'],
+    boss2:  ['sort', 'spell', 'fill', 'listen', 'zh2en', 'en2zh']
   };
   var TIER_KIND_WEIGHT = {
     easy:   { en2zh: 4.0, pic: 3.5, zh2en: 2.2, listen: 1.0, fill: 0.5, spell: 0.4, sort: 0.4 },
     normal: { en2zh: 1.0, pic: 1.0, zh2en: 1.0, listen: 1.0, fill: 1.0, spell: 1.0, sort: 1.0 },
     hard:   { spell: 3.8, fill: 3.4, listen: 3.2, sort: 3.0, zh2en: 1.2, en2zh: 0.6, pic: 0.5 },
-    boss:   { sort: 4.2, spell: 4.0, fill: 3.4, listen: 3.2, zh2en: 1.0, en2zh: 0.5, pic: 0.4 }
+    boss:   { sort: 4.2, spell: 4.0, fill: 3.4, listen: 3.2, zh2en: 1.0, en2zh: 0.5, pic: 0.4 },
+    boss2:  { sort: 4.5, spell: 4.4, fill: 3.8, listen: 3.4, zh2en: 0.9, en2zh: 0.35, pic: 0.3 }
+  };
+
+  /* ---------- 自适应限时：按题型与单词长度给出公平的秒答窗口 ----------
+   * 旧版所有题型一律 3500ms，长单词拼写根本来不及；这里按题型与词长放宽，
+   * 听音题额外加上朗读引导时间，避免「等发音」吃掉秒答窗口。 */
+  Q.SPEED_LIMIT_DEFAULT = 3500;
+
+  function listenLeadMsFor(len) {
+    var lead = Math.min(2600, 900 + (len || 0) * 100);
+    var rate = (Q.opts && typeof Q.opts.rate === 'number' && isFinite(Q.opts.rate) && Q.opts.rate > 0) ? Q.opts.rate : 0.9;
+    if (rate < 0.9) lead = Math.round(lead * (0.9 / Math.max(0.6, rate)));
+    return lead;
+  }
+
+  Q.speedLimitMs = function (q) {
+    if (!q || typeof q !== 'object') return Q.SPEED_LIMIT_DEFAULT;
+    var len = (q.word && q.word.w) ? String(q.word.w).length : 0;
+    switch (q.kind) {
+      case 'en2zh':
+      case 'pic':
+        return 4200 + Math.max(0, len - 8) * 180;
+      case 'zh2en':
+        return 5200 + Math.max(0, len - 8) * 180;
+      case 'fill':
+        return 6800 + Math.max(0, len - 12) * 150;
+      case 'listen':
+        return 5800 + listenLeadMsFor(len);
+      case 'sort':
+        return 10000;
+      case 'spell':
+        return 5500 + len * 1150 + (len >= 7 ? 1200 : 0);
+      default:
+        return Q.SPEED_LIMIT_DEFAULT;
+    }
   };
 
   function sortableCategories(src) {
@@ -362,7 +398,7 @@
     if (!word) return false;
     if (kind === 'pic') return !!word.e;
     if (kind === 'listen') return !!(Q.opts.listen && Q.canSpeak());
-    if (kind === 'spell') return !!(Q.opts.spell && !word.p && /^[A-Za-z][A-Za-z'-]*$/.test(word.w) && word.w.length >= 3 && word.w.length <= 10);
+    if (kind === 'spell') return !!(Q.opts.spell && !word.p && /^[A-Za-z][A-Za-z'-]*$/.test(word.w) && word.w.length >= 3 && word.w.length <= 12);
     if (kind === 'fill') return !!word.p && word.w.split(' ').length >= 2;
     if (kind === 'sort') return canSort(pool);
     return kind === 'en2zh' || kind === 'zh2en';
@@ -450,11 +486,13 @@
         return { text: w.w, ok: inC.indexOf(w) >= 0, word: w };
       }));
       var catName = categories[c] || c;
-      return {
+      var sq = {
         kind: 'sort', word: inC[0], cat: c, catName: catName,
         title: '单词归类', prompt: '找出属于「' + catName + '」的 3 个单词',
         chips: chips, need: 3, options: [], answer: inC.map(function (w) { return w.w; }).join(' / ')
       };
+      sq.speedLimitMs = Q.speedLimitMs(sq);
+      return sq;
     }
     return null;
   }
@@ -542,6 +580,9 @@
       }
       q.letters = ls;
       q.answer = word.w;
+      q.speak = word.w;
+      q.wordLen = word.w.length;
+      q.firstLetter = word.w.charAt(0);
     } else if (k === 'fill') {
       var parts = word.w.split(' '), cand = [];
       for (var i = 0; i < parts.length; i++) if (parts[i].length >= 3) cand.push(i);
@@ -555,10 +596,12 @@
       q.answer = ans;
       q.speak = word.w;
     }
+    q.speedLimitMs = Q.speedLimitMs(q);
+    if (k === 'listen') q.listenLeadMs = listenLeadMsFor(word.w.length);
     return q;
   };
 
-  /* 智能选题：支持难度分级 tier ('easy'|'normal'|'hard'|'boss')、尊重 Q.opts、近 10 题不重复 */
+  /* 智能选题：支持难度分级 tier ('easy'|'normal'|'hard'|'boss'|'boss2')、尊重 Q.opts、近 10 题不重复 */
   Q.next = function (kinds, list, tier) {
     var src = list && list.length ? list : pool;
     if (!src.length) return null;
@@ -603,8 +646,11 @@
     return Q.make(Q.pick(sub, t), kind);
   };
 
-  /* ---------- 连击、秒答与 Boss 暴击计分 ---------- */
-  Q.scoreAnswer = function (ok, elapsedMs, curCombo, isBoss) {
+  /* ---------- 连击、秒答与 Boss 暴击计分 ----------
+   * limitMs（可选第 5 参）：本题的秒答窗口，缺省回落到 Q.SPEED_LIMIT_DEFAULT(3500)，
+   * 保证旧版 4 参调用与既有断言 100% 兼容。 */
+  Q.scoreAnswer = function (ok, elapsedMs, curCombo, isBoss, limitMs) {
+    var limit = (typeof limitMs === 'number' && isFinite(limitMs) && limitMs > 0) ? limitMs : Q.SPEED_LIMIT_DEFAULT;
     if (!ok) {
       return {
         ok: false,
@@ -613,7 +659,8 @@
         speedBonus: false,
         crit: false,
         damage: 0,
-        bonusLabel: ''
+        bonusLabel: '',
+        speedLimitMs: limit
       };
     }
     var prev = Math.max(0, Math.floor(Number(curCombo) || 0));
@@ -621,7 +668,7 @@
     var boss = !!isBoss;
 
     var combo = prev + 1;
-    var speedBonus = ms > 0 && ms <= 3500;
+    var speedBonus = ms > 0 && ms <= limit;
     var fever = combo >= 3;
     var crit = boss && (combo >= 3 && (combo % 3 === 0 || speedBonus));
     var damage = boss ? (crit ? 2 : 1) : 0;
@@ -634,8 +681,18 @@
       speedBonus: speedBonus,
       crit: crit,
       damage: damage,
-      bonusLabel: bonusLabel
+      bonusLabel: bonusLabel,
+      speedLimitMs: limit
     };
+  };
+
+  /* 下一题 Boss 暴击预告：与 scoreAnswer 的暴击公式完全一致，供 UI 精确预览。
+   * 'guaranteed' = 答对必暴击；'speed' = 秒答才暴击；'none' = 连击不足，不会暴击。 */
+  Q.nextBossCritMode = function (curCombo) {
+    var nextCombo = Math.max(0, Math.floor(Number(curCombo) || 0)) + 1;
+    if (nextCombo >= 3 && nextCombo % 3 === 0) return 'guaranteed';
+    if (nextCombo >= 3) return 'speed';
+    return 'none';
   };
 
   /* ---------- 单词学习记录 ---------- */
@@ -961,6 +1018,10 @@
       var sp = getSpeech();
       if (sp) sp.cancel();
     } catch (e) { /* 忽略 */ }
+    /* 关闭/跳过题目时立刻恢复 BGM 音量，避免音乐一直压着 */
+    try {
+      if (EG.Audio && typeof EG.Audio.unduck === 'function') EG.Audio.unduck();
+    } catch (e2) { /* 忽略 */ }
   };
 
   EG.Quiz = Q;

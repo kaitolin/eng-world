@@ -67,7 +67,7 @@ check(Q.units().length === 12, '4a+4b 共 12 个单元');
 console.log('[2] Backwards compatibility');
 ['setBooks', 'parseCustom', 'pool', 'units', 'pick', 'canDo', 'pickKind', 'make', 'next',
   'record', 'stat', 'mistakes', 'summary', 'resetStats', 'save', 'init', 'canSpeak', 'speak', 'stopSpeak',
-  'stars', 'scoreAnswer', 'getProfile', 'evaluateRun'].forEach(function (fn) {
+  'stars', 'scoreAnswer', 'getProfile', 'evaluateRun', 'speedLimitMs', 'nextBossCritMode'].forEach(function (fn) {
   check(typeof Q[fn] === 'function', 'Q.' + fn + ' 是函数');
 });
 check(Q.opts && typeof Q.opts.spell === 'boolean' && typeof Q.opts.listen === 'boolean' && typeof Q.opts.rate === 'number', 'Q.opts 结构保持不变');
@@ -565,6 +565,401 @@ var rMem1 = Q.evaluateRun({ elapsedSec: 170, gems: 20, gemTotal: 20, right: 12, 
 var pMem = Q.getProfile();
 check(rMem1.grade === 'S' && pMem.runs === 1 && pMem.wins === 1 && pMem.medals.length === 6,
   '无 localStorage 时内存档案仍可正常累计并读取');
+
+/* ==========================================================================
+ * 8. 自适应限时 Q.speedLimitMs(q)：按题型与词长给出公平的秒答窗口
+ * ========================================================================== */
+console.log('[8] Adaptive speed window Q.speedLimitMs(q)');
+Q.opts = { spell: true, listen: true, rate: 0.9 };
+Q.resetStats();
+Q.setBooks(['4a', '4b']);
+
+check(Q.SPEED_LIMIT_DEFAULT === 3500, 'Q.SPEED_LIMIT_DEFAULT 导出为 3500');
+check(typeof Q.speedLimitMs === 'function', 'Q.speedLimitMs 是函数');
+
+function fakeQ(kind, len) {
+  return { kind: kind, word: { w: new Array(len + 1).join('x'), zh: '测试' } };
+}
+
+check(Q.speedLimitMs(null) === 3500 && Q.speedLimitMs(undefined) === 3500 && Q.speedLimitMs({}) === 3500 &&
+  Q.speedLimitMs({ kind: 'mystery', word: { w: 'abc' } }) === 3500 && Q.speedLimitMs('nope') === 3500,
+  '空题目 / 未知题型安全回落到 3500ms');
+
+/* en2zh / pic：4200 + max(0, len-8) * 180 */
+check(Q.speedLimitMs(fakeQ('en2zh', 4)) === 4200 && Q.speedLimitMs(fakeQ('en2zh', 8)) === 4200,
+  'en2zh 短词(4)与 8 字母词均为 4200ms');
+check(Q.speedLimitMs(fakeQ('en2zh', 11)) === 4200 + 3 * 180, 'en2zh 11 字母词 = 4200 + 3*180');
+check(Q.speedLimitMs(fakeQ('pic', 4)) === 4200 && Q.speedLimitMs(fakeQ('pic', 10)) === 4200 + 2 * 180,
+  'pic 与 en2zh 采用同一公式');
+
+/* zh2en：5200 + max(0, len-8) * 180 */
+check(Q.speedLimitMs(fakeQ('zh2en', 4)) === 5200 && Q.speedLimitMs(fakeQ('zh2en', 8)) === 5200,
+  'zh2en 短词与 8 字母词均为 5200ms');
+check(Q.speedLimitMs(fakeQ('zh2en', 10)) === 5200 + 2 * 180 && Q.speedLimitMs(fakeQ('zh2en', 12)) === 5200 + 4 * 180,
+  'zh2en 长词按超出 8 的字母数每字母 +180ms');
+
+/* fill（短语填空）：6800 + max(0, len-12) * 150 */
+check(Q.speedLimitMs(fakeQ('fill', 6)) === 6800 && Q.speedLimitMs(fakeQ('fill', 12)) === 6800,
+  'fill 短语填空基础 6800ms');
+check(Q.speedLimitMs(fakeQ('fill', 18)) === 6800 + 6 * 150, 'fill 超长短语按超出 12 的字符数每字符 +150ms');
+
+/* listen（听发音选意思）：5800 + listenLeadMs，lead = min(2600, 900 + len*100) */
+check(Q.speedLimitMs(fakeQ('listen', 4)) === 5800 + 1300, 'listen 4 字母词 = 5800 + (900+4*100)');
+check(Q.speedLimitMs(fakeQ('listen', 8)) === 5800 + 1700, 'listen 8 字母词 = 5800 + (900+8*100)');
+check(Q.speedLimitMs(fakeQ('listen', 30)) === 5800 + 2600, 'listen 朗读引导时间封顶 2600ms');
+check(Q.speedLimitMs(fakeQ('listen', 4)) > 3500, 'listen 窗口已包含朗读引导，不再被 3.5s 挤压');
+
+/* 慢速朗读（rate < 0.9）时按 0.9 / max(0.6, rate) 放大引导时间 */
+Q.opts.rate = 0.6;
+check(Q.speedLimitMs(fakeQ('listen', 4)) === 5800 + Math.round(1300 * (0.9 / 0.6)),
+  'rate=0.6 时 listen 引导时间放大 1.5 倍');
+Q.opts.rate = 0.4;
+check(Q.speedLimitMs(fakeQ('listen', 4)) === 5800 + Math.round(1300 * (0.9 / 0.6)),
+  'rate 过低时放大倍率封顶在 0.9/0.6');
+Q.opts.rate = 1.2;
+check(Q.speedLimitMs(fakeQ('listen', 4)) === 5800 + 1300, 'rate>=0.9 时不放大引导时间');
+Q.opts.rate = 0.9;
+
+/* sort（单词归类 6选3+确认）：固定 10000 */
+check(Q.speedLimitMs(fakeQ('sort', 3)) === 10000 && Q.speedLimitMs(fakeQ('sort', 12)) === 10000,
+  'sort 固定 10000ms');
+
+/* spell（拼写题 —— 用户核心痛点）：5500 + len*1150 + (len>=7 ? 1200 : 0) */
+var spellExpected = { 3: 8950, 4: 10100, 5: 11250, 7: 14750, 8: 15900, 10: 18200, 12: 20500 };
+Object.keys(spellExpected).forEach(function (n) {
+  var len = Number(n);
+  check(Q.speedLimitMs(fakeQ('spell', len)) === spellExpected[n],
+    'spell ' + len + ' 字母词限时 = ' + spellExpected[n] + 'ms');
+});
+var spellMono = true, spellPrev = 0;
+for (var sl = 3; sl <= 12; sl++) {
+  var cur = Q.speedLimitMs(fakeQ('spell', sl));
+  if (!(cur > spellPrev)) spellMono = false;
+  spellPrev = cur;
+}
+check(spellMono, 'spell 限时随词长严格递增（3~12 字母）');
+check(Q.speedLimitMs(fakeQ('spell', 4)) < Q.speedLimitMs(fakeQ('spell', 11)) &&
+  Q.speedLimitMs(fakeQ('spell', 11)) >= 19000, '短词(4) 明显短于长词(11)，长词足够从容');
+check(Q.speedLimitMs(fakeQ('spell', 8)) >= 14000, '8 字母长词拼写窗口 >= 14s');
+
+/* 所有题型都必须比旧的 3500ms 更宽松 */
+['en2zh', 'pic', 'zh2en', 'fill', 'listen', 'sort', 'spell'].forEach(function (kind) {
+  check(Q.speedLimitMs(fakeQ(kind, 4)) > 3500, kind + ' 限时宽松于旧版 3500ms');
+});
+
+/* 真实词库：短词 vs 长词 */
+var realShort = Q.pool().filter(function (w) { return !w.p && w.w.length === 4 && Q.canDo(w, 'spell'); })[0];
+var realLong = Q.pool().filter(function (w) { return !w.p && w.w.length >= 10 && w.w.length <= 12 && Q.canDo(w, 'spell'); })[0];
+check(!!realShort && !!realLong, '词库中存在可用于拼写对比的短词与长词');
+if (realShort && realLong) {
+  var qShort = Q.make(realShort, 'spell');
+  var qLong = Q.make(realLong, 'spell');
+  check(qShort.speedLimitMs === Q.speedLimitMs(qShort) && qLong.speedLimitMs === Q.speedLimitMs(qLong),
+    '真实单词拼写题已盖章 speedLimitMs');
+  check(qShort.speedLimitMs < qLong.speedLimitMs,
+    '真实长词 ' + realLong.w + '(' + qLong.speedLimitMs + 'ms) 窗口 > 短词 ' + realShort.w + '(' + qShort.speedLimitMs + 'ms)');
+}
+
+/* ==========================================================================
+ * 9. 题目盖章：q.speedLimitMs / spell 提示字段 / listen 朗读引导
+ * ========================================================================== */
+console.log('[9] Question stamping (speedLimitMs, spell cues, listen lead-in)');
+
+/* 模拟浏览器朗读能力，让 listen 题型可用 */
+var stampSpoken = '';
+global.window.speechSynthesis = {
+  cancel: function () {},
+  speak: function (u) { stampSpoken = u.text; },
+  getVoices: function () { return []; }
+};
+global.SpeechSynthesisUtterance = function (t) { this.text = t; };
+Q.opts.spell = true;
+Q.opts.listen = true;
+Q.opts.rate = 0.9;
+Q.setBooks(['4a', '4b']);
+check(Q.canSpeak() === true, '测试环境具备朗读能力');
+
+/* Q.make：每种题型都必须盖章 speedLimitMs */
+var stampKinds = ['en2zh', 'zh2en', 'pic', 'listen', 'spell', 'fill'];
+var makeStampedAll = true, spellCueOk = true, listenLeadOk = true, spellLettersOk = true;
+var makeSamples = 0;
+for (var mk = 0; mk < 200; mk++) {
+  var kindMk = stampKinds[mk % stampKinds.length];
+  var cands = Q.pool().filter(function (w) { return Q.canDo(w, kindMk); });
+  if (!cands.length) continue;
+  var wMk = cands[(Math.random() * cands.length) | 0];
+  var qMk = Q.make(wMk, kindMk);
+  makeSamples++;
+  if (qMk.kind !== kindMk) continue;
+  if (typeof qMk.speedLimitMs !== 'number' || qMk.speedLimitMs !== Q.speedLimitMs(qMk)) makeStampedAll = false;
+  if (kindMk === 'spell') {
+    if (qMk.speak !== qMk.word.w || qMk.wordLen !== qMk.word.w.length ||
+      qMk.firstLetter !== qMk.word.w.charAt(0)) spellCueOk = false;
+    if (!Array.isArray(qMk.letters) || qMk.letters.slice().sort().join('') !== qMk.word.w.split('').sort().join('')) {
+      spellLettersOk = false;
+    }
+  }
+  if (kindMk === 'listen') {
+    if (typeof qMk.listenLeadMs !== 'number' || qMk.listenLeadMs <= 0 ||
+      qMk.speedLimitMs !== 5800 + qMk.listenLeadMs) listenLeadOk = false;
+  }
+}
+check(makeSamples > 0, 'Q.make 覆盖各题型样本（' + makeSamples + ' 题）');
+check(makeStampedAll, 'Q.make 每道题都盖章与公式一致的 speedLimitMs');
+check(spellCueOk, 'spell 题带 speak / wordLen / firstLetter 提示字段');
+check(spellLettersOk, 'spell 题 letters 仍是该单词字符的乱序排列（契约不变）');
+check(listenLeadOk, 'listen 题带 listenLeadMs 且 speedLimitMs = 5800 + listenLeadMs');
+
+/* 长单词（11 字母 supermarket）现在可以出拼写题 */
+var wSupermarket = Q.pool().filter(function (w) { return w.w === 'supermarket'; })[0];
+check(!!wSupermarket, '词库含长单词 supermarket');
+if (wSupermarket) {
+  check(Q.canDo(wSupermarket, 'spell') === true, '11 字母长词 supermarket 现在可出拼写题（上限放宽到 12）');
+  var qSuper = Q.make(wSupermarket, 'spell');
+  check(qSuper.kind === 'spell' && qSuper.wordLen === 11 && qSuper.firstLetter === 's' && qSuper.speak === 'supermarket',
+    'supermarket 拼写题元数据正确（wordLen=11, firstLetter=s, speak=supermarket）');
+  check(qSuper.speedLimitMs === 5500 + 11 * 1150 + 1200, 'supermarket 拼写题限时 = 19350ms');
+}
+check(Q.canDo({ w: 'abcdefghijkl', zh: '十二字母', c: 'other', u: 'x', e: '', p: 0 }, 'spell') === true, '12 字母词可拼写');
+check(Q.canDo({ w: 'abcdefghijklm', zh: '十三字母', c: 'other', u: 'x', e: '', p: 0 }, 'spell') === false, '13 字母词仍不出拼写题');
+check(Q.canDo({ w: 'ab', zh: '太短', c: 'other', u: 'x', e: '', p: 0 }, 'spell') === false, '2 字母词不出拼写题');
+check(Q.canDo({ w: 'police officer', zh: '警察', c: 'job', u: 'x', e: '', p: 1 }, 'spell') === false, '短语仍不出拼写题');
+
+/* Q.next：包括 sort / spell 在内的所有输出都盖章 */
+var nextStampedAll = true, nextSawSort = false, nextSawSpell = false, nextSawListen = false;
+var nextSpellCueOk = true, nextListenLeadOk = true, nextSamples = 0;
+for (var nx = 0; nx < 240; nx++) {
+  var qNx = Q.next(ALL_KINDS, null, ['normal', 'hard', 'boss'][nx % 3]);
+  if (!qNx) continue;
+  nextSamples++;
+  if (typeof qNx.speedLimitMs !== 'number' || !(qNx.speedLimitMs > 0) || qNx.speedLimitMs !== Q.speedLimitMs(qNx)) {
+    nextStampedAll = false;
+  }
+  if (qNx.kind === 'sort') {
+    nextSawSort = true;
+    if (qNx.speedLimitMs !== 10000) nextStampedAll = false;
+  }
+  if (qNx.kind === 'spell') {
+    nextSawSpell = true;
+    if (qNx.speak !== qNx.word.w || qNx.wordLen !== qNx.word.w.length || qNx.firstLetter !== qNx.word.w.charAt(0)) {
+      nextSpellCueOk = false;
+    }
+  }
+  if (qNx.kind === 'listen') {
+    nextSawListen = true;
+    if (typeof qNx.listenLeadMs !== 'number' || qNx.listenLeadMs <= 0) nextListenLeadOk = false;
+  }
+}
+check(nextSamples === 240, 'Q.next 连续 240 题均生成成功');
+check(nextStampedAll, 'Q.next 所有输出（含 sort/spell）都盖章正确的 speedLimitMs');
+check(nextSawSort && nextSawSpell && nextSawListen, 'Q.next 样本覆盖 sort / spell / listen 三类题型');
+check(nextSpellCueOk, 'Q.next 的 spell 题带 speak / wordLen / firstLetter');
+check(nextListenLeadOk, 'Q.next 的 listen 题带 listenLeadMs');
+
+/* 用盖章的限时回传给 scoreAnswer：长词拼写 12s 内作答仍算秒答 */
+if (wSupermarket) {
+  var qSpellLong = Q.make(wSupermarket, 'spell');
+  var scSpell = Q.scoreAnswer(true, 12000, 0, false, qSpellLong.speedLimitMs);
+  check(scSpell.speedBonus === true, '按题目自带 speedLimitMs 计时，12s 拼出长词仍得秒答');
+  var scSpellOld = Q.scoreAnswer(true, 12000, 0, false);
+  check(scSpellOld.speedBonus === false, '同样 12s 若沿用旧 3500ms 窗口则无秒答（证明放宽生效）');
+}
+
+delete global.window.speechSynthesis;
+delete global.SpeechSynthesisUtterance;
+
+/* ==========================================================================
+ * 10. Q.scoreAnswer 第 5 参 limitMs 与向后兼容
+ * ========================================================================== */
+console.log('[10] scoreAnswer limitMs parameter & backwards compatibility');
+
+var sLimitBad = Q.scoreAnswer(false, 900, 5, true, 12000);
+check(sLimitBad.ok === false && sLimitBad.combo === 0 && sLimitBad.damage === 0 && sLimitBad.speedLimitMs === 12000,
+  '答错时也返回 speedLimitMs = 传入的 limitMs');
+
+var sLimitSpell = Q.scoreAnswer(true, 12000, 0, false, 18200);
+check(sLimitSpell.ok === true && sLimitSpell.speedBonus === true && sLimitSpell.speedLimitMs === 18200 &&
+  sLimitSpell.bonusLabel === '⚡ 秒答！', 'spell 12s 作答在 18200ms 窗口内触发秒答');
+
+var sLimitBoss4 = Q.scoreAnswer(true, 10000, 3, true, 14000);
+check(sLimitBoss4.combo === 4 && sLimitBoss4.speedBonus === true && sLimitBoss4.crit === true &&
+  sLimitBoss4.damage === 2 && sLimitBoss4.speedLimitMs === 14000,
+  'Boss combo=4 在 10000ms、limit=14000ms 时触发暴击伤害 ×2');
+
+var sLimitBoss4Old = Q.scoreAnswer(true, 10000, 3, true);
+check(sLimitBoss4Old.combo === 4 && sLimitBoss4Old.speedBonus === false && sLimitBoss4Old.crit === false &&
+  sLimitBoss4Old.damage === 1 && sLimitBoss4Old.speedLimitMs === 3500,
+  '同一击若不传 limitMs 则回落 3500ms：不秒答、不暴击');
+
+var sLimitEdge = Q.scoreAnswer(true, 14000, 0, false, 14000);
+check(sLimitEdge.speedBonus === true, '恰好等于 limitMs 算秒答');
+var sLimitOver = Q.scoreAnswer(true, 14001, 0, false, 14000);
+check(sLimitOver.speedBonus === false, '超出 limitMs 1ms 即不算秒答');
+
+/* 4 参调用必须 100% 保持旧行为 */
+var sDefaultFast = Q.scoreAnswer(true, 3500, 0, false);
+check(sDefaultFast.speedBonus === true && sDefaultFast.speedLimitMs === 3500, '4 参调用默认窗口仍是 3500ms（边界内）');
+var sDefaultSlow = Q.scoreAnswer(true, 3501, 0, false);
+check(sDefaultSlow.speedBonus === false && sDefaultSlow.speedLimitMs === 3500, '4 参调用 3501ms 仍不算秒答');
+var sDefaultBad = Q.scoreAnswer(false, 1000, 3, true);
+check(sDefaultBad.speedLimitMs === 3500, '4 参答错同样回落 3500ms');
+
+/* 非法 limitMs 一律回落默认值 */
+[0, -1, NaN, Infinity, '5000', null, undefined, {}].forEach(function (bad) {
+  var r = Q.scoreAnswer(true, 3000, 0, false, bad);
+  check(r.speedLimitMs === 3500, '非法 limitMs(' + String(bad) + ') 回落到 3500ms');
+});
+
+/* ==========================================================================
+ * 11. Q.nextBossCritMode：与 scoreAnswer 暴击公式一致的 Boss 暴击预告
+ * ========================================================================== */
+console.log('[11] Q.nextBossCritMode Boss crit preview');
+check(typeof Q.nextBossCritMode === 'function', 'Q.nextBossCritMode 是函数');
+
+var expectedModes = ['none', 'none', 'guaranteed', 'speed', 'speed', 'guaranteed', 'speed'];
+for (var cm = 0; cm <= 6; cm++) {
+  check(Q.nextBossCritMode(cm) === expectedModes[cm], 'nextBossCritMode(' + cm + ') === ' + expectedModes[cm]);
+}
+check(Q.nextBossCritMode(7) === 'speed' && Q.nextBossCritMode(8) === 'guaranteed' &&
+  Q.nextBossCritMode(10) === 'speed' && Q.nextBossCritMode(11) === 'guaranteed', '更高连击同样按 3 的倍数预告');
+check(Q.nextBossCritMode(-5) === 'none' && Q.nextBossCritMode(null) === 'none' &&
+  Q.nextBossCritMode(undefined) === 'none' && Q.nextBossCritMode('2') === 'guaranteed' &&
+  Q.nextBossCritMode(2.9) === 'guaranteed', '负数 / 空值 / 字符串 / 小数输入安全处理');
+
+/* 预告必须与真实计分结果一致 */
+var previewMismatch = 0;
+for (var pv = 0; pv <= 12; pv++) {
+  var mode = Q.nextBossCritMode(pv);
+  var slowHit = Q.scoreAnswer(true, 99000, pv, true, 3500);
+  var fastHit = Q.scoreAnswer(true, 500, pv, true, 3500);
+  if (mode === 'guaranteed' && !slowHit.crit) previewMismatch++;
+  if (mode === 'speed' && (slowHit.crit || !fastHit.crit)) previewMismatch++;
+  if (mode === 'none' && (slowHit.crit || fastHit.crit)) previewMismatch++;
+}
+check(previewMismatch === 0, 'nextBossCritMode 预告与 scoreAnswer 实际暴击 100% 一致（连击 0~12）');
+
+/* ==========================================================================
+ * 12. Boss 第二阶段 tier 'boss2'
+ * ========================================================================== */
+console.log('[12] Boss phase 2 tier boss2');
+Q.opts = { spell: true, listen: true, rate: 0.9 };
+Q.resetStats();
+Q.setBooks(['4a', '4b']);
+
+global.window.speechSynthesis = {
+  cancel: function () {},
+  speak: function (u) { stampSpoken = u.text; },
+  getVoices: function () { return []; }
+};
+global.SpeechSynthesisUtterance = function (t) { this.text = t; };
+
+var boss2Rich = 0, boss2N = 200, boss2Ok = true;
+for (var b2 = 0; b2 < boss2N; b2++) {
+  var qb2 = Q.next(ALL_KINDS, null, 'boss2');
+  if (!qb2 || !qb2.kind || !qb2.word || typeof qb2.speedLimitMs !== 'number') { boss2Ok = false; continue; }
+  if (qb2.kind === 'spell' || qb2.kind === 'sort' || qb2.kind === 'fill' || qb2.kind === 'listen') boss2Rich++;
+}
+check(boss2Ok, 'boss2 tier 连续 200 题全部生成有效且盖章 speedLimitMs');
+check(boss2Rich / boss2N >= 0.60, 'boss2 强烈偏好高阶题型 sort/spell/fill/listen（占比 ' + Math.round(boss2Rich * 100 / boss2N) + '%）');
+check(Q.next(null, null, 'boss2') !== null, 'Q.next(kinds=null, tier=boss2) 使用 boss2 默认题型表');
+
+/* boss2 错题优先（mult = 1.45） */
+var boss2MistakeSet = {}, boss2MCount = 0, boss2Mastered = {};
+Q.resetStats();
+var b2Pool = Q.pool();
+for (var bp = 0; bp < b2Pool.length; bp++) {
+  var bw = b2Pool[bp];
+  if (!bw.p && bw.w.length >= 4 && bw.w.length <= 9 && boss2MCount < 15) {
+    Q.record(bw, false); Q.record(bw, false);
+    boss2MistakeSet[bw.w] = 1; boss2MCount++;
+  } else if (!bw.p && bw.w.length >= 6 && Object.keys(boss2Mastered).length < 40) {
+    Q.record(bw, true); Q.record(bw, true); Q.record(bw, true);
+    boss2Mastered[bw.w] = 1;
+  }
+}
+var b2MistakeHits = 0, b2MasteredHits = 0;
+for (var b2h = 0; b2h < 200; b2h++) {
+  var qb2h = Q.next(ALL_KINDS, null, 'boss2');
+  if (boss2MistakeSet[qb2h.word.w]) b2MistakeHits++;
+  if (boss2Mastered[qb2h.word.w]) b2MasteredHits++;
+}
+check(b2MistakeHits > b2MasteredHits, 'boss2 错题词命中(' + b2MistakeHits + ') > 已掌握词(' + b2MasteredHits + ')');
+
+/* spell / listen 关闭时的安全回落 */
+Q.opts.spell = false;
+Q.opts.listen = false;
+var b2FallbackBad = 0, b2FallbackKinds = {}, b2FallbackStamped = true;
+for (var b2f = 0; b2f < 160; b2f++) {
+  var qb2f = Q.next(ALL_KINDS, null, 'boss2');
+  if (!qb2f || !qb2f.kind) { b2FallbackBad++; continue; }
+  if (qb2f.kind === 'spell' || qb2f.kind === 'listen') b2FallbackBad++;
+  if (typeof qb2f.speedLimitMs !== 'number') b2FallbackStamped = false;
+  b2FallbackKinds[qb2f.kind] = 1;
+}
+check(b2FallbackBad === 0, 'boss2 在 spell/listen 关闭时绝不出这两类题且不崩溃');
+check(b2FallbackStamped, 'boss2 回落题目同样盖章 speedLimitMs');
+check(Object.keys(b2FallbackKinds).length >= 2, 'boss2 回落时仍有可用题型（' + Object.keys(b2FallbackKinds).join('/') + '）');
+
+/* 极小词池 + boss2：不崩溃 */
+Q.parseCustom('cat|猫|animal|🐱\ndog|狗|animal|🐶\npig|猪|animal|🐷\ncow|奶牛|animal|🐄\nbee|蜜蜂|animal|🐝');
+Q.setBooks(['custom']);
+var b2TinyThrew = false, b2TinyN = 0;
+try {
+  for (var b2t = 0; b2t < 40; b2t++) {
+    var qb2t = Q.next(ALL_KINDS, null, 'boss2');
+    if (qb2t && qb2t.kind) b2TinyN++;
+  }
+} catch (e) { b2TinyThrew = true; }
+check(!b2TinyThrew && b2TinyN === 40, '极小词池下 boss2 安全回落（40 题全部生成）');
+
+/* 恢复完整词库与默认设置 */
+Q.opts = { spell: true, listen: true, rate: 0.9 };
+Q.parseCustom('');
+Q.setBooks(['4a', '4b']);
+Q.resetStats();
+
+/* ==========================================================================
+ * 13. Q.stopSpeak() 干净恢复 BGM（Audio.unduck）
+ * ========================================================================== */
+console.log('[13] stopSpeak unducks BGM audio');
+var cancelCalls = 0, unduckCalls = 0;
+global.window.speechSynthesis = {
+  cancel: function () { cancelCalls++; },
+  speak: function () {},
+  getVoices: function () { return []; }
+};
+global.SpeechSynthesisUtterance = function (t) { this.text = t; };
+EG.Audio = { duck: function () {}, unduck: function () { unduckCalls++; } };
+
+Q.stopSpeak();
+check(cancelCalls === 1, 'stopSpeak 调用 speechSynthesis.cancel()');
+check(unduckCalls === 1, 'stopSpeak 调用 EG.Audio.unduck() 立即恢复 BGM');
+
+/* unduck 抛错不影响 stopSpeak */
+EG.Audio = { unduck: function () { throw new Error('unduck boom'); } };
+var stopThrew = false;
+try { Q.stopSpeak(); } catch (e) { stopThrew = true; }
+check(!stopThrew, 'EG.Audio.unduck 抛错时 stopSpeak 不向外抛出');
+
+/* 没有 Audio / 没有 unduck / 没有 speechSynthesis 时都安全 */
+delete EG.Audio;
+var stopThrew2 = false;
+try { Q.stopSpeak(); } catch (e) { stopThrew2 = true; }
+check(!stopThrew2, '无 EG.Audio 时 stopSpeak 安全');
+
+EG.Audio = { duck: function () {} };
+var stopThrew3 = false;
+try { Q.stopSpeak(); } catch (e) { stopThrew3 = true; }
+check(!stopThrew3, 'EG.Audio 无 unduck 方法时 stopSpeak 安全');
+
+delete global.window.speechSynthesis;
+delete global.SpeechSynthesisUtterance;
+var unduckNoSpeech = 0;
+EG.Audio = { unduck: function () { unduckNoSpeech++; } };
+var stopThrew4 = false;
+try { Q.stopSpeak(); } catch (e) { stopThrew4 = true; }
+check(!stopThrew4 && unduckNoSpeech === 1, '纯 Node 无 speechSynthesis 时 stopSpeak 依然安全 unduck');
+delete EG.Audio;
 
 /* 单文件打包安全校验：quiz.js 不含 </script */
 var quizSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'quiz.js'), 'utf8');
