@@ -29,8 +29,7 @@
     connected: false,
     connecting: false,
     selfId: null,
-    room: null,
-    serverUrl: ''
+    room: null
   };
 
   function defaultWsUrl() {
@@ -47,13 +46,12 @@
   }
 
   function loadProfile() {
-    var def = { name: '蛋仔' + String(10 + ((Math.random() * 89) | 0)), skin: 'yellow', serverUrl: '' };
+    var def = { name: '蛋仔' + String(10 + ((Math.random() * 89) | 0)), skin: 'yellow' };
     try {
       var raw = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
       if (raw && typeof raw === 'object') {
         if (raw.name) def.name = String(raw.name).slice(0, 12);
         if (raw.skin && SKIN_MAP[raw.skin]) def.skin = raw.skin;
-        if (raw.serverUrl) def.serverUrl = String(raw.serverUrl).trim();
       }
     } catch (e) { /* 忽略 */ }
     return def;
@@ -64,7 +62,6 @@
       var cur = loadProfile();
       if (p.name != null) cur.name = String(p.name).trim().slice(0, 12) || cur.name;
       if (p.skin && SKIN_MAP[p.skin]) cur.skin = p.skin;
-      if (p.serverUrl != null) cur.serverUrl = String(p.serverUrl).trim();
       localStorage.setItem(PROFILE_KEY, JSON.stringify(cur));
       return cur;
     } catch (e) { return loadProfile(); }
@@ -86,7 +83,7 @@
   }
 
   function resolveWsUrl(customUrl) {
-    var u = (customUrl != null ? String(customUrl).trim() : '') || loadProfile().serverUrl || defaultWsUrl();
+    var u = (customUrl != null ? String(customUrl).trim() : '') || defaultWsUrl();
     if (/^https?:\/\//i.test(u)) u = u.replace(/^http/i, 'ws');
     if (!/^wss?:\/\//i.test(u)) u = 'ws://' + u;
     if (!/\/ws(\?.*)?$/i.test(u)) u = u.replace(/\/+$/, '') + '/ws';

@@ -498,8 +498,6 @@ textarea{width:100%;border:2.5px solid var(--ink);border-radius:12px 9px 13px 8p
 .mp-box .btn{margin-top:8px}
 .mp-join-row{display:flex;gap:7px;margin-top:8px}
 .code-input{text-transform:uppercase;letter-spacing:3px;text-align:center;flex:1;min-width:0}
-.mp-adv{margin-top:12px;font-size:14px;text-align:left;background:rgba(241,230,204,.48);border-radius:10px;padding:8px 12px}
-.mp-adv summary{cursor:pointer;font-weight:bold}
 .mp-err{margin-top:10px;padding:8px 12px;border:2px solid #c4504a;background:#fbd3cb;color:#8c2822;border-radius:10px;font-size:15px;font-weight:bold;text-align:center}
 
 .lobby-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:10px;border-bottom:2px dashed rgba(43,34,56,.3)}

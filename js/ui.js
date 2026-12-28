@@ -94,11 +94,11 @@
       'help', 'h-close',
       'win', 'w-grade', 'w-p', 'w-medals', 'w-board', 'w-stats', 'w-list', 'w-lobby', 'w-practice', 'w-again', 'w-close',
       'mp', 'mp-title', 'mp-close', 'mp-entry', 'mp-avatar', 'mp-name', 'mp-skins', 'mp-create', 'mp-code', 'mp-join',
-      'mp-server', 'mp-err', 'mp-lobby', 'mp-room-code', 'mp-copy', 'mp-leave', 'mp-players', 'mp-mode', 'mp-levels',
+      'mp-err', 'mp-lobby', 'mp-room-code', 'mp-copy', 'mp-leave', 'mp-players', 'mp-mode', 'mp-levels',
       'mp-seed-wrap', 'mp-seed-val', 'mp-seed-roll', 'mp-mutators', 'mp-mutator-desc', 'mp-shared-books',
       'mp-lobby-tip', 'mp-ready', 'mp-start',
       'confirm', 'c-text', 'c-yes', 'c-no'].forEach(function (id) { el[key(id)] = $(id); });
-    mpProfile = Net ? Net.loadProfile() : { name: '蛋仔', skin: 'yellow', serverUrl: '' };
+    mpProfile = Net ? Net.loadProfile() : { name: '蛋仔', skin: 'yellow' };
     buildLevelButtons();
     buildMutatorButtons();
     buildSkinButtons();
@@ -295,17 +295,15 @@
     };
     el.mpCreate.onclick = function () {
       var name = el.mpName.value.trim() || mpProfile.name;
-      var srv = el.mpServer.value.trim();
-      mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin, serverUrl: srv });
-      api.mpCreate({ name: mpProfile.name, skin: mpProfile.skin, serverUrl: mpProfile.serverUrl });
+      mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin });
+      api.mpCreate({ name: mpProfile.name, skin: mpProfile.skin });
     };
     el.mpJoin.onclick = function () {
       var code = el.mpCode.value.trim().toUpperCase();
       if (!code) { UI.mpError('请先输入 4 位房间号'); el.mpCode.focus(); return; }
       var name = el.mpName.value.trim() || mpProfile.name;
-      var srv = el.mpServer.value.trim();
-      mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin, serverUrl: srv });
-      api.mpJoin(code, { name: mpProfile.name, skin: mpProfile.skin, serverUrl: mpProfile.serverUrl });
+      mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin });
+      api.mpJoin(code, { name: mpProfile.name, skin: mpProfile.skin });
     };
     el.mpCode.onkeydown = function (e) { if (e.key === 'Enter') el.mpJoin.click(); };
     el.mpCopy.onclick = function () {
@@ -736,8 +734,6 @@
     el.mpEntry.classList.remove('hidden');
     el.mpLobby.classList.add('hidden');
     el.mpName.value = mpProfile.name;
-    el.mpServer.value = mpProfile.serverUrl || '';
-    el.mpServer.placeholder = Net ? Net.defaultWsUrl() : 'ws://localhost:3000/ws';
     if (prefillCode) el.mpCode.value = String(prefillCode).toUpperCase();
     renderMpSkins();
     drawAvatarPreview(mpProfile.skin);
