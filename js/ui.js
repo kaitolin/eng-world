@@ -1,12 +1,18 @@
 /* 怪盗疯人院 · 单词大冒险
- * ui.js —— 界面：标题、HUD、答题、单词本、设置、结算 */
+ * ui.js —— 界面：一级主标题、二级选关与规则、多人联机大厅、HUD、主动技能、答题（连击/暴击/二阶段）、单词本星级、侦探档案勋章、设置、结算评级 */
 (function () {
   'use strict';
-  var EG = window.EG, S = EG.sketch, Q = EG.Quiz;
+  var EG = window.EG, S = EG.sketch, Q = EG.Quiz, Net = EG.Net;
   var UI = {};
   var el = {}, api = null, session = null, stack = [];
   var toastTimer = 0, bannerTimer = 0, confirmCb = null;
   var bookTab = 'all', bookList = [];
+  var mpProfile = null, mpView = 'entry';
+  var inGame = false;
+  var lastBuffKey = '', lastPeersHtml = '', lastPeerMode = 'coop';
+  var SPEED_LIMIT_MS = 3500;
+  var LEVEL_ICONS = { asylum: '🏥', manor: '🏰', clockwork: '🕰️', random: '🎲' };
+  var MUT_ICONS = { standard: '⚖️', treasure: '🎁', stealth: '🥷', blitz: '⚡' };
 
   function $(id) { return document.getElementById(id); }
   function key(id) { return id.replace(/-(\w)/g, function (m, c) { return c.toUpperCase(); }); }
@@ -26,14 +32,31 @@
     var a = document.activeElement;
     if (a && a.blur && a !== document.body) a.blur();
   }
+  function fmtSec(sec) {
+    if (sec == null || !isFinite(sec) || sec <= 0) return '--';
+    var t = Math.round(sec);
+    var m = Math.floor(t / 60), s = t % 60;
+    return m > 0 ? (m + '分' + (s < 10 ? '0' : '') + s + '秒') : (s + '秒');
+  }
+  function starStr(n) {
+    if (n >= 3) return '★★★';
+    if (n === 2) return '★★☆';
+    if (n === 1) return '★☆☆';
+    return '新词';
+  }
+  function nowMs() {
+    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  }
 
   /* ---------- 弹层栈 ---------- */
   function open(id) {
+    if (!el[id]) return;
     el[id].classList.remove('hidden');
     if (stack.indexOf(id) < 0) stack.push(id);
     api.modal(true);
   }
   function close(id) {
+    if (!el[id]) return;
     el[id].classList.add('hidden');
     var i = stack.indexOf(id);
     if (i >= 0) stack.splice(i, 1);
@@ -43,36 +66,302 @@
   UI.closeTop = function () {
     if (!stack.length) return false;
     var id = stack[stack.length - 1];
-    if (id === 'quiz') leave(); else close(id);
+    if (id === 'quiz') leave();
+    else if (id === 'mp') closeMpBtn();
+    else close(id);
     return true;
   };
 
   /* ---------- 初始化 ---------- */
   UI.init = function (gameApi) {
     api = gameApi;
-    ['hud', 'hud-gems', 'hud-hints', 'hud-obj', 'btn-book', 'btn-sound', 'btn-set', 'btn-help', 'btn-act', 'minimap',
-      'banner', 'toast', 'loading', 'load-fill', 'title', 'title-art', 't-new', 't-continue', 't-book', 't-set', 't-help',
-      'quiz', 'q-icon', 'q-title', 'q-dots', 'q-hearts', 'q-close', 'q-boss', 'q-boss-fill', 'q-boss-text', 'q-body',
-      'q-kind', 'q-prompt', 'q-sub', 'q-opts', 'q-spell', 'q-sort', 'q-feedback', 'q-result', 'q-foot', 'q-hint', 'q-speak', 'q-next',
+    ['hud', 'hud-gems', 'hud-hints', 'hud-combo', 'hud-buffs', 'hud-obj', 'hud-room', 'hud-peers',
+      'onboard-tip', 'onboard-text', 'emote-bar', 'skill-bar', 'btn-dash', 'dash-cd', 'btn-flare', 'flare-cd',
+      'btn-home', 'btn-leave-room', 'btn-book', 'btn-music', 'btn-sound', 'btn-set', 'btn-help', 'btn-act', 'minimap',
+      'banner', 'toast', 'loading', 'load-fill',
+      'title', 'title-art', 't-new', 't-mp', 't-continue', 't-continue-meta', 't-book', 't-profile', 't-set', 't-help',
+      'setup', 'st-back', 'st-levels', 'st-seed-row', 'st-seed-label', 'st-seed-roll',
+      'st-mutators', 'st-mutator-desc', 'st-start',
+      'quiz', 'q-icon', 'q-title', 'q-dots', 'q-hearts', 'q-close',
+      'q-badges', 'q-combo', 'q-shield', 'q-ambush',
+      'q-boss', 'q-boss-fill', 'q-boss-text', 'q-boss-note',
+      'q-body', 'q-kind', 'q-stars', 'q-speed-track', 'q-speed-fill', 'q-prompt', 'q-sub', 'q-opts', 'q-spell', 'q-sort',
+      'q-feedback', 'q-result', 'q-foot', 'q-hint', 'q-speak', 'q-next',
       'book', 'b-close', 'b-tabs', 'b-search', 'b-sum', 'b-list', 'b-practice',
-      'set', 's-close', 's-books', 's-spell', 's-listen', 's-sound', 's-rate', 's-rate-val', 's-custom', 's-import',
-      's-import-msg', 's-reset-game', 's-reset-words',
-      'help', 'h-close', 'win', 'w-p', 'w-stats', 'w-list', 'w-practice', 'w-again', 'w-close',
+      'profile', 'p-close', 'p-stats', 'p-medals',
+      'set', 's-close', 's-books', 's-spell', 's-listen', 's-sound', 's-music', 's-rate', 's-rate-val', 's-custom', 's-import',
+      's-import-msg', 's-home', 's-reset-game', 's-reset-words',
+      'help', 'h-close',
+      'win', 'w-grade', 'w-p', 'w-medals', 'w-board', 'w-stats', 'w-list', 'w-lobby', 'w-practice', 'w-again', 'w-close',
+      'mp', 'mp-title', 'mp-close', 'mp-entry', 'mp-avatar', 'mp-name', 'mp-skins', 'mp-create', 'mp-code', 'mp-join',
+      'mp-server', 'mp-err', 'mp-lobby', 'mp-room-code', 'mp-copy', 'mp-leave', 'mp-players', 'mp-mode', 'mp-levels',
+      'mp-seed-wrap', 'mp-seed-val', 'mp-seed-roll', 'mp-mutators', 'mp-mutator-desc', 'mp-shared-books',
+      'mp-lobby-tip', 'mp-ready', 'mp-start',
       'confirm', 'c-text', 'c-yes', 'c-no'].forEach(function (id) { el[key(id)] = $(id); });
+    mpProfile = Net ? Net.loadProfile() : { name: '蛋仔', skin: 'yellow', serverUrl: '' };
+    buildLevelButtons();
+    buildMutatorButtons();
+    buildSkinButtons();
     bind();
   };
 
+  function buildLevelButtons() {
+    var levels = EG.LEVELS || [{ id: 'asylum', name: '经典疯人院', desc: '', badge: '经典' }];
+    el.stLevels.innerHTML = '';
+    el.mpLevels.innerHTML = '';
+    levels.forEach(function (lv) {
+      var card = add(el.stLevels, 'button', 'stage-card');
+      card.setAttribute('data-level', lv.id);
+      var top = add(card, 'div', 'st-top');
+      add(top, 'span', 'st-ico', LEVEL_ICONS[lv.id] || '🗺️');
+      add(top, 'span', 'st-name', lv.name);
+      if (lv.badge) add(top, 'span', 'st-badge', lv.badge);
+      add(card, 'div', 'st-desc', lv.desc || '');
+      add(card, 'span', 'st-chk', '✓');
+
+      var b2 = add(el.mpLevels, 'button', '', lv.name);
+      b2.setAttribute('data-level', lv.id);
+      if (lv.desc) b2.title = lv.desc;
+    });
+  }
+
+  function buildMutatorButtons() {
+    var muts = EG.MUTATORS || [{ id: 'standard', name: '标准冒险', desc: '均衡的宝石、巡逻小兵与道具配置' }];
+    el.stMutators.innerHTML = '';
+    el.mpMutators.innerHTML = '';
+    muts.forEach(function (m) {
+      var ico = MUT_ICONS[m.id] || '✨';
+      var b1 = add(el.stMutators, 'button', '', ico + ' ' + m.name);
+      b1.setAttribute('data-mutator', m.id);
+      b1.title = m.desc || '';
+      var b2 = add(el.mpMutators, 'button', '', ico + ' ' + m.name);
+      b2.setAttribute('data-mutator', m.id);
+      b2.title = m.desc || '';
+    });
+  }
+
+  function buildSkinButtons() {
+    if (!Net) return;
+    el.mpSkins.innerHTML = '';
+    Net.SKINS.forEach(function (sk) {
+      var b = add(el.mpSkins, 'button', 'skin-btn');
+      b.setAttribute('data-skin', sk.id);
+      var dot = add(b, 'span', 'peer-dot');
+      dot.style.background = sk.body;
+      b.appendChild(document.createTextNode(sk.name));
+    });
+  }
+
+  function drawAvatarPreview(skinId) {
+    if (!el.mpAvatar || !EG.ART || !Net) return;
+    var c = el.mpAvatar, g = c.getContext('2d'), sk = Net.skinOf(skinId);
+    g.clearRect(0, 0, c.width, c.height);
+    S.ellipse(g, 55, 96, 32, 9, { fill: '#efe2c6', ink: false, wash: false, alpha: 0.9, seed: 3 });
+    EG.ART.drawEgg(g, 55, 95, {
+      scale: 1.55, seed: 7, hat: 'detective', body: sk.body, scarf: sk.scarf, pack: sk.pack, foot: sk.foot,
+      lantern: true, mood: 'happy'
+    });
+  }
+
+  function renderSetup() {
+    var cur = api.getLevel() || { levelId: 'asylum', seed: 1001, mutator: 'standard' };
+    var mutId = cur.mutator || 'standard';
+    var muts = EG.MUTATORS || [];
+    var cards = el.stLevels.querySelectorAll('.stage-card');
+    var mDesc = '', i;
+    for (i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle('on', cards[i].getAttribute('data-level') === cur.levelId);
+    }
+    el.stSeedRow.classList.toggle('hidden', cur.levelId !== 'random');
+    el.stSeedLabel.textContent = '随机种子 #' + cur.seed;
+
+    var mBtns = el.stMutators.querySelectorAll('button');
+    for (i = 0; i < mBtns.length; i++) {
+      mBtns[i].classList.toggle('on', mBtns[i].getAttribute('data-mutator') === mutId);
+    }
+    for (i = 0; i < muts.length; i++) {
+      if (muts[i].id === mutId) { mDesc = muts[i].desc || ''; break; }
+    }
+    el.stMutatorDesc.textContent = mDesc;
+  }
+
+  UI.openSetup = function () {
+    renderSetup();
+    open('setup');
+  };
+
+  function closeMpBtn() {
+    if (mpView === 'lobby' && Net && Net.inRoom()) {
+      api.mpLeave();
+    } else {
+      close('mp');
+    }
+  }
+
+  function returnHome() {
+    if (api.returnToTitle) api.returnToTitle();
+    else api.toTitle();
+  }
+
   function bind() {
-    el.tNew.onclick = function () { api.newGame(); };
+    /* 一级标题菜单 */
+    el.tNew.onclick = function () {
+      UI.openSetup();
+      api.sfx('click');
+    };
+    el.tMp.onclick = function () { UI.openMp(); };
     el.tContinue.onclick = function () { api.continueGame(); };
     el.tBook.onclick = function () { UI.openBook(); };
+    el.tProfile.onclick = function () { UI.openProfile(); };
     el.tSet.onclick = function () { UI.openSet(); };
     el.tHelp.onclick = function () { UI.openHelp(); };
+
+    /* 二级关卡与规则选择菜单 */
+    el.stBack.onclick = function () {
+      close('setup');
+      api.sfx('click');
+    };
+    el.stLevels.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-level]') : e.target;
+      var id = b && b.getAttribute && b.getAttribute('data-level');
+      if (!id) return;
+      var cur = api.getLevel();
+      api.setLevel(id, cur.seed, cur.mutator || 'standard');
+      renderSetup();
+      api.sfx('click');
+    };
+    el.stSeedRoll.onclick = function () {
+      api.rollSeed();
+      renderSetup();
+      api.sfx('click');
+    };
+    el.stMutators.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-mutator]') : e.target;
+      var id = b && b.getAttribute && b.getAttribute('data-mutator');
+      if (!id) return;
+      var cur = api.getLevel();
+      api.setLevel(cur.levelId, cur.seed, id);
+      renderSetup();
+      api.sfx('click');
+    };
+    el.stStart.onclick = function () { api.newGame(); };
+
+    /* 局内 HUD */
+    el.btnHome.onclick = function () {
+      api.sfx('click');
+      returnHome();
+    };
+    el.btnLeaveRoom.onclick = function () { api.mpLeaveInGame(); };
     el.btnBook.onclick = function () { UI.openBook(); };
+    el.btnMusic.onclick = function () { if (api.toggleMusic) api.toggleMusic(); };
+    el.btnSound.onclick = function () { api.toggleSound(); };
     el.btnSet.onclick = function () { UI.openSet(); };
     el.btnHelp.onclick = function () { UI.openHelp(); };
-    el.btnSound.onclick = function () { api.toggleSound(); };
     el.btnAct.onclick = function () { api.act(); };
+    el.btnDash.onclick = function () { if (api.useDash) api.useDash(); };
+    el.btnFlare.onclick = function () { if (api.useFlare) api.useFlare(); };
+    el.onboardTip.onclick = function () {
+      UI.onboard('');
+      api.sfx('click');
+    };
+    el.hudPeers.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('.peer-cheer') : null;
+      if (!b) return;
+      e.stopPropagation();
+      var toId = b.getAttribute('data-peer');
+      if (!toId || !api.mpCheer) return;
+      var mode = lastPeerMode || (Net && Net.room && Net.room.config && Net.room.config.mode) || 'coop';
+      api.mpCheer(toId, mode === 'versus');
+      b.classList.remove('pop');
+      void b.offsetWidth;
+      b.classList.add('pop');
+    };
+    el.emoteBar.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('.ebtn') : null;
+      if (!b) return;
+      api.sendEmote(b.getAttribute('data-icon') || '', b.getAttribute('data-text') || '');
+    };
+
+    /* 多人联机弹层事件 */
+    el.mpClose.onclick = closeMpBtn;
+    el.mpSkins.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('.skin-btn') : null;
+      if (!b) return;
+      mpProfile.skin = b.getAttribute('data-skin');
+      if (Net) Net.saveProfile({ skin: mpProfile.skin });
+      renderMpSkins();
+      drawAvatarPreview(mpProfile.skin);
+      api.sfx('click');
+    };
+    el.mpCreate.onclick = function () {
+      var name = el.mpName.value.trim() || mpProfile.name;
+      var srv = el.mpServer.value.trim();
+      mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin, serverUrl: srv });
+      api.mpCreate({ name: mpProfile.name, skin: mpProfile.skin, serverUrl: mpProfile.serverUrl });
+    };
+    el.mpJoin.onclick = function () {
+      var code = el.mpCode.value.trim().toUpperCase();
+      if (!code) { UI.mpError('请先输入 4 位房间号'); el.mpCode.focus(); return; }
+      var name = el.mpName.value.trim() || mpProfile.name;
+      var srv = el.mpServer.value.trim();
+      mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin, serverUrl: srv });
+      api.mpJoin(code, { name: mpProfile.name, skin: mpProfile.skin, serverUrl: mpProfile.serverUrl });
+    };
+    el.mpCode.onkeydown = function (e) { if (e.key === 'Enter') el.mpJoin.click(); };
+    el.mpCopy.onclick = function () {
+      var url = Net ? Net.inviteUrl() : '';
+      if (!url) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(function () {
+          UI.toast('已复制邀请链接，发给同伴打开即可加入！');
+        }).catch(function () {
+          UI.toast('房间号：' + (Net.room ? Net.room.code : ''));
+        });
+      } else {
+        UI.toast('房间号：' + (Net.room ? Net.room.code : ''));
+      }
+      api.sfx('click');
+    };
+    el.mpLeave.onclick = function () { api.mpLeave(); };
+    el.mpMode.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-mode]') : e.target;
+      var m = b && b.getAttribute && b.getAttribute('data-mode');
+      if (!m || !Net || !Net.isHost()) return;
+      api.mpUpdateRoom({ mode: m });
+      api.sfx('click');
+    };
+    el.mpLevels.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-level]') : e.target;
+      var id = b && b.getAttribute && b.getAttribute('data-level');
+      if (!id || !Net || !Net.isHost()) return;
+      api.mpUpdateRoom({ levelId: id });
+      api.sfx('click');
+    };
+    el.mpMutators.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-mutator]') : e.target;
+      var id = b && b.getAttribute && b.getAttribute('data-mutator');
+      if (!id || !Net || !Net.isHost()) return;
+      api.mpUpdateRoom({ mutator: id });
+      api.sfx('click');
+    };
+    el.mpSeedRoll.onclick = function () {
+      if (!Net || !Net.isHost()) return;
+      var s = api.rollSeed();
+      api.mpUpdateRoom({ seed: s });
+      api.sfx('click');
+    };
+    el.mpSharedBooks.onchange = function () {
+      if (!Net || !Net.isHost()) return;
+      api.mpUpdateRoom({ sharedBooks: el.mpSharedBooks.checked, books: Q.books.slice() });
+    };
+    el.mpReady.onclick = function () {
+      var me = Net && Net.self();
+      if (!me) return;
+      api.mpUpdateProfile({ ready: !me.ready });
+      api.sfx('click');
+    };
+    el.mpStart.onclick = function () { api.mpStart(); };
+
     el.qClose.onclick = function () { leave(); };
     el.qHint.onclick = useHint;
     el.qSpeak.onclick = function () { if (session && session.q) Q.speak(session.q.speak); };
@@ -94,6 +383,7 @@
       close('book');
       api.practice(ws);
     };
+    el.pClose.onclick = function () { close('profile'); };
     el.sClose.onclick = function () { close('set'); };
     el.sBooks.onclick = function (e) {
       var id = e.target.getAttribute && e.target.getAttribute('data-book');
@@ -102,12 +392,18 @@
     el.sSpell.onchange = function () { Q.opts.spell = el.sSpell.checked; Q.save(); };
     el.sListen.onchange = function () { Q.opts.listen = el.sListen.checked; Q.save(); };
     el.sSound.onchange = function () { api.setSound(el.sSound.checked); };
+    el.sMusic.onchange = function () { if (api.setMusic) api.setMusic(el.sMusic.checked); };
     el.sRate.oninput = function () {
       Q.opts.rate = +el.sRate.value;
       el.sRateVal.textContent = Q.opts.rate.toFixed(1) + ' 倍速';
       Q.save();
     };
     el.sImport.onclick = importCustom;
+    el.sHome.onclick = function () {
+      close('set');
+      api.sfx('click');
+      returnHome();
+    };
     el.sResetGame.onclick = function () {
       UI.confirm('重新开始会清空现在的冒险进度（宝石、铁门、地图），确定吗？', '重新开始', function () { api.resetGame(); });
     };
@@ -118,6 +414,7 @@
       });
     };
     el.hClose.onclick = function () { close('help'); };
+    el.wLobby.onclick = function () { close('win'); api.mpReturnLobby(); };
     el.wAgain.onclick = function () { close('win'); api.newGame(); };
     el.wPractice.onclick = function () {
       var ws = Q.mistakes();
@@ -139,7 +436,10 @@
     if (!stack.length) return;
     var top = stack[stack.length - 1], k = e.key;
     if (top !== 'quiz') {
-      if (k === 'Escape') { close(top); e.preventDefault(); }
+      if (k === 'Escape') {
+        if (top === 'mp') closeMpBtn(); else close(top);
+        e.preventDefault();
+      }
       return;
     }
     if (k === 'Escape') { leave(); e.preventDefault(); return; }
@@ -167,39 +467,127 @@
     }
   }
 
-  /* ---------- 标题 / HUD / 提示 ---------- */
+  /* ---------- 标题 / HUD / 技能 / 提示 ---------- */
   function drawTitleArt() {
     var c = el.titleArt, g = c.getContext('2d'), A = EG.ART, i;
     g.clearRect(0, 0, c.width, c.height);
     S.ellipse(g, 260, 176, 215, 18, { fill: '#efe2c6', ink: false, wash: false, alpha: 0.9, seed: 3 });
     for (i = 0; i < 4; i++) S.drawSprite(g, A.gemSprite(i, i % 3), 194 + i * 44, 84 + (i % 2) * 16);
-    A.drawEgg(g, 96, 178, { scale: 2.2, seed: 5, hat: 'detective', scarf: '#e8705a', lantern: true, mood: 'happy', pack: '#b07a4a' });
+    A.drawEgg(g, 82, 178, { scale: 2.0, seed: 5, hat: 'detective', scarf: '#e8705a', lantern: true, mood: 'happy', pack: '#b07a4a' });
+    A.drawEgg(g, 142, 182, { scale: 1.55, seed: 13, hat: 'detective', body: '#6fd4c4', scarf: '#f2b84b', foot: '#4aa89a', mood: 'happy' });
     A.drawEgg(g, 424, 178, { scale: 2.2, seed: 9, flip: true, hat: 'tophat', mask: true, cape: '#6a4fa0', mustache: true, monocle: true, body: '#c9c2e8', mood: 'happy' });
-    S.text(g, 'VS', 260, 152, { size: 30, color: '#e8705a', stroke: '#fbf5e6', strokeWidth: 6 });
+    S.text(g, 'VS', 274, 152, { size: 30, color: '#e8705a', stroke: '#fbf5e6', strokeWidth: 6 });
   }
-  UI.showTitle = function (hasSave) {
+  UI.showTitle = function (saveInfo) {
+    inGame = false;
     stack = [];
+    lastBuffKey = '';
+    lastPeersHtml = '';
+    el.win.classList.add('hidden');
+    el.setup.classList.add('hidden');
+    el.mp.classList.add('hidden');
+    el.quiz.classList.add('hidden');
+    el.profile.classList.add('hidden');
+    el.set.classList.add('hidden');
     el.title.classList.remove('hidden');
+
+    var hasSave = !!saveInfo;
     el.tContinue.classList.toggle('hidden', !hasSave);
+    if (hasSave) {
+      if (typeof saveInfo === 'object') {
+        var parts = [];
+        if (saveInfo.levelName) parts.push(saveInfo.levelName);
+        if (saveInfo.mutator && saveInfo.mutator !== 'standard' && saveInfo.mutatorName) {
+          parts.push(saveInfo.mutatorName);
+        }
+        if (saveInfo.gems != null) {
+          parts.push('💎 ' + saveInfo.gems + (saveInfo.bossNeed ? '/' + saveInfo.bossNeed : ''));
+        }
+        el.tContinueMeta.textContent = parts.join(' · ');
+        el.tContinueMeta.classList.toggle('hidden', !parts.length);
+      } else {
+        el.tContinueMeta.textContent = '上次单人进度';
+        el.tContinueMeta.classList.remove('hidden');
+      }
+    }
+
     el.hud.classList.add('hidden');
+    el.hudCombo.classList.add('hidden');
+    el.hudBuffs.classList.add('hidden');
+    el.hudBuffs.innerHTML = '';
+    el.hudPeers.classList.add('hidden');
+    el.emoteBar.classList.add('hidden');
+    el.skillBar.classList.add('hidden');
+    el.onboardTip.classList.add('hidden');
     el.minimap.classList.add('hidden');
     el.btnAct.classList.add('hidden');
     drawTitleArt();
   };
-  UI.hideTitle = function () {
+  UI.hideTitle = function (isMp) {
+    inGame = true;
     el.title.classList.add('hidden');
+    el.setup.classList.add('hidden');
+    el.mp.classList.add('hidden');
+    ['setup', 'mp'].forEach(function (id) {
+      var idx = stack.indexOf(id);
+      if (idx >= 0) stack.splice(idx, 1);
+    });
     el.hud.classList.remove('hidden');
     el.minimap.classList.remove('hidden');
+    el.skillBar.classList.remove('hidden');
     el.btnAct.classList.remove('hidden');
+    el.hudRoom.classList.toggle('hidden', !isMp);
+    el.btnHome.classList.toggle('hidden', !!isMp);
+    el.btnLeaveRoom.classList.toggle('hidden', !isMp);
+    el.hudPeers.classList.toggle('hidden', !isMp);
+    el.emoteBar.classList.toggle('hidden', !isMp);
   };
   UI.loading = function (p) {
+    if (p < 1) el.loading.classList.remove('hidden');
     el.loadFill.style.width = Math.round(p * 100) + '%';
     if (p >= 1) el.loading.classList.add('hidden');
   };
+
+  function inferBuffKind(text) {
+    if (text.indexOf('🛡️') >= 0 || text.indexOf('护盾') >= 0) return 'shield';
+    if (text.indexOf('📡') >= 0 || text.indexOf('雷达') >= 0) return 'radar';
+    if (text.indexOf('⚡') >= 0 || text.indexOf('👢') >= 0 || text.indexOf('疾') >= 0) return 'boots';
+    return '';
+  }
+  function normalizeBuffs(buffs) {
+    var out = [];
+    if (!buffs) return out;
+    if (Array.isArray(buffs)) {
+      buffs.forEach(function (it) {
+        if (!it) return;
+        if (typeof it === 'string') {
+          out.push({ text: it, kind: inferBuffKind(it) });
+        } else if (typeof it === 'object') {
+          var txt = it.text || it.label || '';
+          if (!txt && (it.type || it.power || it.kind)) {
+            var k = it.type || it.power || it.kind;
+            if (k === 'shield' && (it.count || it.val || 0) > 0) txt = '🛡️ ×' + (it.count || it.val);
+            else if (k === 'radar' && (it.left || it.sec || it.val || 0) > 0) txt = '📡 ' + Math.ceil(it.left || it.sec || it.val) + 's';
+            else if (k === 'boots' && (it.left || it.sec || it.val || 0) > 0) txt = '⚡ ' + Math.ceil(it.left || it.sec || it.val) + 's';
+          } else if (txt && it.icon && txt.indexOf(it.icon) !== 0) {
+            txt = it.icon + ' ' + txt;
+          }
+          if (txt) out.push({ text: txt, kind: it.kind || it.type || it.power || inferBuffKind(txt) });
+        }
+      });
+    } else if (typeof buffs === 'object') {
+      if (buffs.shield > 0) out.push({ text: '🛡️ ×' + buffs.shield, kind: 'shield' });
+      if (buffs.radar > 0) out.push({ text: '📡 ' + Math.ceil(buffs.radar) + 's', kind: 'radar' });
+      if (buffs.boots > 0) out.push({ text: '⚡ ' + Math.ceil(buffs.boots) + 's', kind: 'boots' });
+    }
+    return out;
+  }
+
   UI.hud = function (d) {
-    if (el.hudGems.getAttribute('data-v') !== String(d.gems)) {
-      el.hudGems.setAttribute('data-v', d.gems);
-      el.hudGems.textContent = '💎 ' + d.gems;
+    var gText = d.gemsText || ('💎 ' + d.gems);
+    if (el.hudGems.getAttribute('data-v') !== gText) {
+      el.hudGems.setAttribute('data-v', gText);
+      el.hudGems.textContent = gText;
       el.hudGems.classList.remove('pop');
       void el.hudGems.offsetWidth;
       el.hudGems.classList.add('pop');
@@ -209,6 +597,90 @@
       el.hudHints.textContent = '💡 ' + d.hints;
     }
     if (el.hudObj.textContent !== d.obj) el.hudObj.textContent = d.obj;
+    if (d.roomText != null && el.hudRoom.textContent !== d.roomText) {
+      el.hudRoom.textContent = d.roomText;
+    }
+
+    var combo = d.combo != null ? (d.combo | 0) : 0;
+    var fever = !!(d.fever || combo >= 3);
+    if (combo < 2) {
+      el.hudCombo.classList.add('hidden');
+      el.hudCombo.setAttribute('data-v', '0');
+    } else {
+      var cText = fever ? ('🔥 ×' + combo + ' 灵感!') : ('🔥 ×' + combo);
+      el.hudCombo.classList.remove('hidden');
+      el.hudCombo.classList.toggle('fever', fever);
+      el.hudCombo.classList.toggle('warm', !fever);
+      if (el.hudCombo.getAttribute('data-v') !== cText) {
+        el.hudCombo.setAttribute('data-v', cText);
+        el.hudCombo.textContent = cText;
+        el.hudCombo.classList.remove('pop');
+        void el.hudCombo.offsetWidth;
+        el.hudCombo.classList.add('pop');
+      }
+    }
+
+    if ('buffs' in d) {
+      var list = normalizeBuffs(d.buffs);
+      var bKey = list.map(function (b) { return b.kind + ':' + b.text; }).join('|');
+      if (bKey !== lastBuffKey) {
+        lastBuffKey = bKey;
+        if (!list.length) {
+          el.hudBuffs.classList.add('hidden');
+          el.hudBuffs.innerHTML = '';
+        } else {
+          el.hudBuffs.classList.remove('hidden');
+          el.hudBuffs.innerHTML = list.map(function (b) {
+            return '<span class="buff-tag ' + esc(b.kind) + '">' + esc(b.text) + '</span>';
+          }).join('');
+        }
+      }
+    }
+  };
+
+  function updateSkillBtn(btn, cdEl, cd, maxCd, active) {
+    if (!btn || !cdEl) return;
+    var rem = Math.max(0, Number(cd) || 0);
+    var max = Math.max(0.1, Number(maxCd) || 1);
+    var isAct = !!active;
+    var cooling = !isAct && rem > 0.05;
+    btn.classList.toggle('active', isAct);
+    btn.classList.toggle('cooling', cooling);
+    cdEl.classList.toggle('hidden', !cooling);
+    if (cooling) {
+      var pct = Math.min(100, Math.max(0, (rem / max) * 100));
+      cdEl.style.setProperty('--cd-pct', pct.toFixed(0) + '%');
+      cdEl.textContent = rem >= 1 ? (Math.ceil(rem) + 's') : (rem.toFixed(1));
+    }
+  }
+  UI.skills = function (s) {
+    if (!s) return;
+    updateSkillBtn(el.btnDash, el.dashCd, s.dashCd, s.dashMax || 5, s.dashActive);
+    updateSkillBtn(el.btnFlare, el.flareCd, s.flareCd, s.flareMax || 10, s.flareActive);
+  };
+
+  UI.peers = function (list, selfId, mode) {
+    if (!el.hudPeers || !Net) return;
+    var m = mode || (Net.room && Net.room.config && Net.room.config.mode) || 'coop';
+    lastPeerMode = m;
+    var isVersus = m === 'versus';
+    var cheerTip = isVersus ? '给同伴点赞并赠送 1 张提示卡' : '给队友点赞加油';
+    var html = '';
+    (list || []).forEach(function (p) {
+      var sk = Net.skinOf(p.skin);
+      var st = p.status === 'boss' ? '🎩' : (p.status === 'quiz' ? '💭' : '');
+      var isMe = p.id === selfId;
+      html += '<div class="peer-chip' + (isMe ? ' me' : '') + '">' +
+        '<span class="peer-dot" style="background:' + sk.body + '"></span>' +
+        '<span class="peer-name">' + (p.isHost ? '👑' : '') + esc(p.name) + '</span>' +
+        '<span class="peer-meta">💎' + (p.gems || 0) + (st ? ' ' + st : '') + '</span>' +
+        (isMe ? '' : '<button class="peer-cheer" data-peer="' + esc(p.id) + '" title="' + cheerTip + '">💖</button>') +
+        '</div>';
+    });
+    if (html !== lastPeersHtml) {
+      lastPeersHtml = html;
+      el.hudPeers.innerHTML = html;
+    }
   };
   UI.toast = function (text, ms) {
     el.toast.textContent = text;
@@ -222,7 +694,26 @@
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(function () { el.banner.classList.remove('show'); }, 2300);
   };
-  UI.sound = function (on) { el.btnSound.textContent = on ? '🔊' : '🔇'; };
+  UI.onboard = function (text) {
+    if (!el.onboardTip) return;
+    if (!text) {
+      el.onboardTip.classList.add('hidden');
+      el.onboardText.textContent = '';
+      return;
+    }
+    el.onboardText.textContent = text;
+    el.onboardTip.classList.remove('hidden');
+  };
+  UI.sound = function (on) {
+    el.btnSound.textContent = on ? '🔊' : '🔇';
+    el.btnSound.classList.toggle('muted', !on);
+    if (el.sSound) el.sSound.checked = !!on;
+  };
+  UI.music = function (on) {
+    el.btnMusic.textContent = on ? '🎵' : '🔇';
+    el.btnMusic.classList.toggle('muted', !on);
+    if (el.sMusic) el.sMusic.checked = !!on;
+  };
   UI.touch = function (on) { document.body.classList.toggle('touch', on); };
   UI.confirm = function (text, yes, cb) {
     el.cText.textContent = text;
@@ -231,18 +722,252 @@
     open('confirm');
   };
 
+  /* ---------- 多人联机弹层 ---------- */
+  function renderMpSkins() {
+    var btns = el.mpSkins.querySelectorAll('.skin-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('on', btns[i].getAttribute('data-skin') === mpProfile.skin);
+    }
+  }
+  UI.openMp = function (prefillCode) {
+    mpView = 'entry';
+    mpProfile = Net ? Net.loadProfile() : mpProfile;
+    el.mpTitle.textContent = '👥 多人联机';
+    el.mpEntry.classList.remove('hidden');
+    el.mpLobby.classList.add('hidden');
+    el.mpName.value = mpProfile.name;
+    el.mpServer.value = mpProfile.serverUrl || '';
+    el.mpServer.placeholder = Net ? Net.defaultWsUrl() : 'ws://localhost:3000/ws';
+    if (prefillCode) el.mpCode.value = String(prefillCode).toUpperCase();
+    renderMpSkins();
+    drawAvatarPreview(mpProfile.skin);
+    UI.mpError('');
+    UI.mpBusy(false);
+    open('mp');
+  };
+  UI.showMpLobby = function (room, selfId) {
+    if (!room || !Net) return;
+    mpView = 'lobby';
+    var isHost = room.hostId === selfId;
+    el.mpTitle.textContent = '🏠 联机房间大厅';
+    el.mpEntry.classList.add('hidden');
+    el.mpLobby.classList.remove('hidden');
+    el.mpRoomCode.textContent = room.code;
+
+    var ps = room.players || [];
+    var html = '', i;
+    for (i = 0; i < 4; i++) {
+      var p = ps[i];
+      if (p) {
+        var sk = Net.skinOf(p.skin);
+        var isMe = p.id === selfId;
+        var badge = p.isHost ? '👑 房主' : (p.ready ? '✅ 已准备' : '⏳ 等待准备');
+        html += '<div class="p-slot' + (isMe ? ' me' : '') + '">' +
+          '<span class="peer-dot" style="background:' + sk.body + ';width:22px;height:22px"></span>' +
+          '<div class="p-slot-info"><div class="p-slot-name">' + esc(p.name) + (isMe ? '（我）' : '') + '</div>' +
+          '<div class="p-slot-sub">' + esc(sk.name) + ' · ' + badge + '</div></div></div>';
+      } else {
+        html += '<div class="p-slot empty">等待小伙伴加入…</div>';
+      }
+    }
+    el.mpPlayers.innerHTML = html;
+
+    var cfg = room.config || {};
+    var mBtns = el.mpMode.querySelectorAll('button');
+    for (i = 0; i < mBtns.length; i++) {
+      mBtns[i].classList.toggle('on', mBtns[i].getAttribute('data-mode') === cfg.mode);
+      mBtns[i].disabled = !isHost;
+    }
+    var lBtns = el.mpLevels.querySelectorAll('button');
+    for (i = 0; i < lBtns.length; i++) {
+      lBtns[i].classList.toggle('on', lBtns[i].getAttribute('data-level') === cfg.levelId);
+      lBtns[i].disabled = !isHost;
+    }
+    var mutId = cfg.mutator || 'standard';
+    var mutBtns = el.mpMutators.querySelectorAll('button');
+    for (i = 0; i < mutBtns.length; i++) {
+      mutBtns[i].classList.toggle('on', mutBtns[i].getAttribute('data-mutator') === mutId);
+      mutBtns[i].disabled = !isHost;
+    }
+    var muts = EG.MUTATORS || [], mDesc = '';
+    for (i = 0; i < muts.length; i++) if (muts[i].id === mutId) { mDesc = muts[i].desc || ''; break; }
+    el.mpMutatorDesc.textContent = mDesc;
+
+    el.mpSeedWrap.classList.toggle('hidden', cfg.levelId !== 'random');
+    el.mpSeedVal.textContent = '种子 #' + (cfg.seed || 1001);
+    el.mpSeedRoll.classList.toggle('hidden', !isHost);
+    el.mpSharedBooks.checked = !!cfg.sharedBooks;
+    el.mpSharedBooks.disabled = !isHost;
+
+    var me = null;
+    for (i = 0; i < ps.length; i++) if (ps[i].id === selfId) me = ps[i];
+    el.mpStart.classList.toggle('hidden', !isHost);
+    el.mpReady.classList.toggle('hidden', isHost);
+    if (!isHost && me) {
+      el.mpReady.textContent = me.ready ? '取消准备' : '✅ 准备好了';
+      el.mpReady.classList.toggle('ghost', !!me.ready);
+      el.mpReady.classList.toggle('alt', !me.ready);
+    }
+    var unready = ps.filter(function (x) { return !x.isHost && !x.ready; }).length;
+    if (isHost) {
+      el.mpLobbyTip.textContent = ps.length < 2
+        ? '分享房间号 ' + room.code + ' 邀请同伴，或者直接开始体验！'
+        : (unready ? '还有 ' + unready + ' 位同伴未点准备（房主可直接开始）' : '全员已准备就绪，出发抓怪盗吧！');
+    } else {
+      el.mpLobbyTip.textContent = '房主正在配置地图和玩法，准备好后等房主开始冒险～';
+    }
+    open('mp');
+  };
+  UI.closeMp = function () { close('mp'); };
+  UI.mpError = function (msg) {
+    el.mpErr.textContent = msg || '';
+    el.mpErr.classList.toggle('hidden', !msg);
+  };
+  UI.mpBusy = function (busy) {
+    el.mpCreate.disabled = !!busy;
+    el.mpJoin.disabled = !!busy;
+  };
+
   /* ---------- 答题 ---------- */
-  /* cfg: icon, title, need, hearts(0=不限), kinds[], words[](可选，限定词), boss, reward, winText, onEnd(result) */
+  /* cfg: icon, title, need, hearts(0=不限), kinds[], words[], tier, ambush, boss, coopBoss, bossHp, bossMaxHp,
+   *      bossPhase, entityId, reward, winText, onEnd(result) */
   UI.encounter = function (cfg) {
     session = {
-      cfg: cfg, need: cfg.need, done: 0, wrong: 0, hearts: cfg.hearts || 0, hp: cfg.need,
-      q: null, locked: false, picked: [], spell: [], usedHint: false, timer: 0, last: 0
+      cfg: cfg,
+      need: cfg.coopBoss ? 999 : cfg.need,
+      done: 0, wrong: 0, hearts: cfg.hearts || 0,
+      hp: cfg.bossHp != null ? cfg.bossHp : cfg.need,
+      maxHp: cfg.bossMaxHp != null ? cfg.bossMaxHp : cfg.need,
+      bossPhase: cfg.bossPhase || 1,
+      q: null, locked: false, picked: [], spell: [], usedHint: false,
+      timer: 0, raf: 0, last: 0, qStart: 0, bossNote: ''
     };
+    var card = el.quiz.querySelector('.quiz-card');
+    if (card) card.classList.remove('shake', 'crit-pop');
     el.quiz.classList.remove('hidden');
     if (stack.indexOf('quiz') < 0) stack.push('quiz');
     resetView();
     next();
   };
+
+  function renderBossBar() {
+    var s = session;
+    if (!s || !s.cfg.boss) return;
+    var pct = Math.max(0, Math.min(100, (s.hp / Math.max(1, s.maxHp)) * 100));
+    el.qBossFill.style.width = pct + '%';
+    el.qBossText.textContent = (s.bossPhase >= 2 ? '💢 暴走怪盗 ' : '怪盗 ') + s.hp + ' / ' + s.maxHp;
+    el.qBoss.classList.toggle('phase2', s.bossPhase >= 2);
+    var note = s.bossNote || (s.cfg.coopBoss ? '所有进入院长室的伙伴可同时答题扣减怪盗血量！' : '');
+    el.qBossNote.textContent = note;
+    el.qBossNote.classList.toggle('phase2', s.bossPhase >= 2 && !!s.bossNote);
+    el.qBossNote.classList.toggle('hidden', !note);
+  }
+
+  UI.syncBossHp = function (hp, maxHp, note, defeated, bossPhase) {
+    var s = session;
+    if (!s || !s.cfg.boss) return;
+    s.hp = Math.max(0, hp);
+    s.maxHp = Math.max(1, maxHp || s.maxHp);
+    if (note != null) s.bossNote = note;
+    if (bossPhase != null) s.bossPhase = bossPhase;
+    renderBossBar();
+    if (defeated && el.qResult.classList.contains('hidden')) {
+      s.cfg.winText = s.cfg.coopBoss ? '怪盗被联手抓住了！' : (s.cfg.winText || '怪盗被抓住了！');
+      finish(true);
+    }
+  };
+
+  UI.flashBossPhase = function (phase, taunt) {
+    var s = session;
+    if (!s) return;
+    s.bossPhase = phase || 2;
+    s.bossNote = taunt || '⚡ 怪盗暴怒进入二阶段！攻势全面升级！';
+    renderBossBar();
+    var card = el.quiz.querySelector('.quiz-card');
+    if (card) {
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+    }
+  };
+
+  UI.forceCloseQuiz = function () {
+    if (!session) return;
+    closeQuiz();
+  };
+
+  function stopSpeedBar() {
+    if (session && session.raf) {
+      cancelAnimationFrame(session.raf);
+      session.raf = 0;
+    }
+  }
+  function startSpeedBar() {
+    stopSpeedBar();
+    var s = session;
+    if (!s || !el.qSpeedFill) return;
+    s.qStart = nowMs();
+    el.qSpeedFill.style.width = '100%';
+    el.qSpeedTrack.classList.remove('done');
+    function tick() {
+      if (!session || session !== s || s.locked) return;
+      var elapsed = nowMs() - s.qStart;
+      var pct = Math.max(0, 1 - elapsed / SPEED_LIMIT_MS);
+      el.qSpeedFill.style.width = (pct * 100).toFixed(1) + '%';
+      if (pct <= 0) {
+        el.qSpeedTrack.classList.add('done');
+        s.raf = 0;
+        return;
+      }
+      s.raf = requestAnimationFrame(tick);
+    }
+    s.raf = requestAnimationFrame(tick);
+  }
+
+  function renderQuizBadges(comboOverride) {
+    var s = session;
+    if (!s) return;
+    var cfg = s.cfg;
+    var combo = comboOverride != null ? comboOverride : (api.combo ? api.combo() : 0);
+    var hasShield = !!(api.hasShield && api.hasShield());
+    var isAmbush = !!cfg.ambush;
+
+    var showCombo = combo >= 2;
+    el.qCombo.classList.toggle('hidden', !showCombo);
+    if (showCombo) {
+      var fever = combo >= 3;
+      el.qCombo.classList.toggle('fever', fever);
+      el.qCombo.classList.toggle('warm', !fever);
+      if (cfg.boss && fever) el.qCombo.textContent = '🔥 ×' + combo + ' · ⚡ 下题暴击!';
+      else if (fever) el.qCombo.textContent = '🔥 ×' + combo + ' 灵感';
+      else el.qCombo.textContent = '🔥 ×' + combo;
+    }
+    el.qShield.classList.toggle('hidden', !hasShield);
+    el.qAmbush.classList.toggle('hidden', !isAmbush);
+    el.qBadges.classList.toggle('hidden', !(showCombo || hasShield || isAmbush));
+  }
+
+  function renderHeaderState() {
+    var s = session, cfg = s.cfg, i;
+    if (cfg.coopBoss) {
+      el.qDots.innerHTML = '<span style="font-size:14px;font-weight:bold;color:#5e4396">🤝 联手共斗 · 已命中 ' + s.done + ' 次</span>';
+    } else if (cfg.boss) {
+      var dotsB = '';
+      var dealt = Math.max(0, s.maxHp - s.hp);
+      for (i = 0; i < s.maxHp; i++) dotsB += '<i class="dot' + (i < dealt ? ' on' : '') + '"></i>';
+      el.qDots.innerHTML = dotsB;
+    } else {
+      var dots = '';
+      for (i = 0; i < s.need; i++) dots += '<i class="dot' + (i < s.done ? ' on' : '') + '"></i>';
+      el.qDots.innerHTML = dots;
+    }
+    var hs = '';
+    if (cfg.hearts) for (i = 0; i < cfg.hearts; i++) hs += '<span class="' + (i < s.hearts ? '' : 'lost') + '">❤️</span>';
+    el.qHearts.innerHTML = hs;
+    el.qBoss.classList.toggle('hidden', !cfg.boss);
+    if (cfg.boss) renderBossBar();
+    else el.qBossNote.classList.add('hidden');
+  }
 
   function resetView() {
     el.qBody.classList.remove('hidden');
@@ -260,9 +985,17 @@
     s.last = now;
     s.auto = false;
     clearTimeout(s.timer);
-    if (s.done >= s.need) { finish(true); return; }
+    stopSpeedBar();
+    if (s.cfg.boss) {
+      if (s.hp <= 0) { finish(true); return; }
+    } else if (s.done >= s.need) {
+      finish(true); return;
+    }
     if (s.cfg.hearts && s.hearts <= 0) { finish(false); return; }
-    var q = s.cfg.words ? Q.make(Q.pick(s.cfg.words), Q.pickKind(s.cfg.kinds)) : Q.next(s.cfg.kinds);
+    var tier = s.cfg.tier || (s.cfg.boss ? 'boss' : null);
+    var q = s.cfg.words
+      ? Q.make(Q.pick(s.cfg.words, tier), Q.pickKind(s.cfg.kinds, tier))
+      : Q.next(s.cfg.kinds, null, tier);
     if (!q) { finish(true); return; }
     s.q = q;
     s.locked = false;
@@ -271,6 +1004,7 @@
     s.usedHint = false;
     resetView();
     renderQ();
+    startSpeedBar();
     blur();
   }
 
@@ -278,18 +1012,14 @@
     var s = session, q = s.q, cfg = s.cfg, i;
     el.qIcon.textContent = cfg.icon || '❓';
     el.qTitle.textContent = cfg.title || '';
-    var dots = '';
-    for (i = 0; i < s.need; i++) dots += '<i class="dot' + (i < s.done ? ' on' : '') + '"></i>';
-    el.qDots.innerHTML = dots;
-    var hs = '';
-    if (cfg.hearts) for (i = 0; i < cfg.hearts; i++) hs += '<span class="' + (i < s.hearts ? '' : 'lost') + '">❤️</span>';
-    el.qHearts.innerHTML = hs;
-    el.qBoss.classList.toggle('hidden', !cfg.boss);
-    if (cfg.boss) {
-      el.qBossFill.style.width = (s.hp / s.need * 100) + '%';
-      el.qBossText.textContent = '怪盗 ' + s.hp + ' / ' + s.need;
-    }
+    renderHeaderState();
+    renderQuizBadges();
+
     el.qKind.textContent = q.title;
+    var st = (Q.stars && q.word) ? Q.stars(q.word) : 0;
+    el.qStars.textContent = starStr(st);
+    el.qStars.className = 'q-stars st' + st;
+
     el.qPrompt.textContent = q.prompt;
     el.qPrompt.className = 'q-prompt ' + (q.kind === 'pic' || q.kind === 'listen' ? 'emoji' : (q.kind === 'zh2en' || q.kind === 'spell' ? 'zh' : 'en'));
     el.qSub.textContent = q.sub || '';
@@ -467,25 +1197,55 @@
     var s = session, q = s.q;
     if (!s || s.locked) return;
     s.locked = true;
+    stopSpeedBar();
     s.last = Date.now();
+    var elapsedMs = Math.max(0, Math.round(nowMs() - (s.qStart || nowMs())));
     Q.record(q.word, ok);
+    var res = api.onAnswer ? api.onAnswer(ok, s.cfg, elapsedMs) : null;
+    var shieldSaved = !!(res && res.shieldSaved);
+
     if (ok) {
       s.done++;
-      if (s.cfg.boss) s.hp = Math.max(0, s.hp - 1);
-      api.sfx(s.cfg.boss ? 'hit' : 'ok');
+      if (s.cfg.boss && !s.cfg.coopBoss) {
+        var dmg = (res && res.damage) || 1;
+        s.hp = Math.max(0, s.hp - dmg);
+      }
+      if (!res) api.sfx(s.cfg.boss ? 'hit' : 'ok');
+      if (res && res.crit) {
+        var card = el.quiz.querySelector('.quiz-card');
+        if (card && !card.classList.contains('shake')) {
+          card.classList.remove('crit-pop');
+          void card.offsetWidth;
+          card.classList.add('crit-pop');
+        }
+      }
     } else {
       s.wrong++;
-      if (s.cfg.hearts) s.hearts--;
-      api.sfx('bad');
+      if (s.cfg.hearts && !shieldSaved) s.hearts--;
+      if (!res && !shieldSaved) api.sfx('bad');
     }
-    showFeedback(ok);
+
+    renderHeaderState();
+    renderQuizBadges(res ? res.combo : null);
+    showFeedback(ok, res);
     blur();
   }
 
-  function showFeedback(ok) {
+  function showFeedback(ok, res) {
     var s = session, q = s.q, w = q.word;
+    var shieldSaved = !!(res && res.shieldSaved);
     el.qFeedback.innerHTML = '';
-    add(el.qFeedback, 'div', 'fb-title ' + (ok ? 'good' : 'bad'), ok ? '✅ 答对了！' : '❌ 正确答案：' + q.answer);
+    var head = add(el.qFeedback, 'div', 'fb-head');
+    if (ok) {
+      add(head, 'div', 'fb-title good', '✅ 答对了！');
+      if (res && res.bonusLabel) {
+        add(head, 'span', 'fb-bonus' + (res.crit ? ' crit' : ''), res.bonusLabel);
+      }
+    } else if (shieldSaved) {
+      add(head, 'div', 'fb-title shield', '🛡️ 护盾抵挡了失误！正确答案：' + q.answer);
+    } else {
+      add(head, 'div', 'fb-title bad', '❌ 正确答案：' + q.answer);
+    }
     var line = add(el.qFeedback, 'div', 'fb-word');
     add(line, 'span', 'fb-e', w.e || '');
     add(line, 'span', 'fb-w', w.w);
@@ -498,13 +1258,14 @@
     if (ok) {
       s.auto = true;
       clearTimeout(s.timer);
-      s.timer = setTimeout(next, 1300);
+      s.timer = setTimeout(next, 1100);
     }
   }
 
   function finish(win) {
     var s = session, cfg = s.cfg;
     clearTimeout(s.timer);
+    stopSpeedBar();
     el.qBody.classList.add('hidden');
     el.qFoot.classList.add('hidden');
     el.qFeedback.classList.add('hidden');
@@ -521,7 +1282,12 @@
       api.sfx('win');
     } else {
       add(row, 'button', 'btn', '再挑战').onclick = function () {
-        s.done = 0; s.wrong = 0; s.hearts = cfg.hearts || 0; s.hp = cfg.need;
+        s.done = 0; s.wrong = 0; s.hearts = cfg.hearts || 0;
+        if (!cfg.coopBoss) {
+          s.hp = s.maxHp;
+          s.bossPhase = cfg.bossPhase || 1;
+          s.bossNote = '';
+        }
         s.last = 0;
         resetView();
         next();
@@ -535,7 +1301,10 @@
   }
 
   function closeQuiz() {
-    if (session) clearTimeout(session.timer);
+    if (session) {
+      clearTimeout(session.timer);
+      stopSpeedBar();
+    }
     session = null;
     el.quiz.classList.add('hidden');
     var i = stack.indexOf('quiz');
@@ -560,7 +1329,8 @@
   };
   function renderBook() {
     var q = el.bSearch.value.trim().toLowerCase(), html = '', n = 0, sum = Q.summary();
-    el.bSum.textContent = '词库 ' + sum.total + ' 词 · 学过 ' + sum.seen + ' · 已掌握 ' + sum.mastered + ' · 错题 ' + sum.wrong;
+    var star3 = sum.stars3 != null ? ('（★★★ ' + sum.stars3 + '）') : '';
+    el.bSum.textContent = '词库 ' + sum.total + ' 词 · 学过 ' + sum.seen + ' · 已掌握 ' + sum.mastered + star3 + ' · 错题 ' + sum.wrong;
     var tabs = el.bTabs.querySelectorAll('.tab');
     for (var t = 0; t < tabs.length; t++) tabs[t].classList.toggle('on', tabs[t].getAttribute('data-tab') === bookTab);
     bookList = [];
@@ -577,9 +1347,14 @@
       html += '<h4>' + esc(u.book + ' · ' + u.title) + '</h4><div class="w-grid">';
       ws.forEach(function (w) {
         var s = Q.stat(w.w);
+        var st = Q.stars ? Q.stars(w) : 0;
         var cls = s.b > 0 ? 'bad' : (s.o > 0 ? 'good' : (s.s > 0 ? 'mid' : ''));
-        html += '<button class="w-row ' + cls + '" data-i="' + bookList.length + '"><span class="w-e">' + esc(w.e) +
-          '</span><span class="w-w">' + esc(w.w) + '</span><span class="w-z">' + esc(w.zh) + '</span></button>';
+        var stTxt = st > 0 ? starStr(st) : '☆☆☆';
+        html += '<button class="w-row ' + cls + '" data-i="' + bookList.length + '">' +
+          '<span class="w-e">' + esc(w.e) + '</span>' +
+          '<span class="w-main"><span class="w-w">' + esc(w.w) + '</span>' +
+          '<span class="w-stars s' + st + '">' + stTxt + '</span></span>' +
+          '<span class="w-z">' + esc(w.zh) + '</span></button>';
         bookList.push(w);
         n++;
       });
@@ -588,6 +1363,46 @@
     el.bList.innerHTML = html || '<div class="empty">这里还没有单词～</div>';
     el.bPractice.classList.toggle('hidden', bookTab !== 'wrong' || !n);
     el.bPractice.textContent = '练习错题（' + n + '）';
+  }
+
+  /* ---------- 侦探档案与勋章 ---------- */
+  UI.openProfile = function () {
+    renderProfile();
+    open('profile');
+  };
+  function renderProfile() {
+    var p = (Q.getProfile && Q.getProfile()) || {
+      runs: 0, wins: 0, mpWins: 0, bestTimeSec: null, maxCombo: 0, totalRight: 0, totalWrong: 0, medals: []
+    };
+    var medals = Q.MEDALS || [];
+    var totalAns = (p.totalRight || 0) + (p.totalWrong || 0);
+    var acc = totalAns > 0 ? (Math.round(p.totalRight / totalAns * 100) + '%') : '--';
+    var unlocked = {};
+    (p.medals || []).forEach(function (id) { unlocked[id] = 1; });
+
+    el.pStats.innerHTML = '';
+    [
+      ['🏆 通关次数', String(p.wins || 0)],
+      ['🤝 联机胜利', String(p.mpWins || 0)],
+      ['⏱ 最快纪录', fmtSec(p.bestTimeSec)],
+      ['🔥 最高连击', p.maxCombo > 0 ? ('×' + p.maxCombo) : '--'],
+      ['🎯 累计正确率', acc],
+      ['🏅 勋章进度', (p.medals ? p.medals.length : 0) + ' / ' + medals.length]
+    ].forEach(function (item) {
+      var d = add(el.pStats, 'div', 'p-stat');
+      add(d, 'b', '', item[1]);
+      add(d, 'span', '', item[0]);
+    });
+
+    el.pMedals.innerHTML = '';
+    medals.forEach(function (m) {
+      var has = !!unlocked[m.id];
+      var card = add(el.pMedals, 'div', 'medal-card ' + (has ? 'unlocked' : 'locked'));
+      if (has) add(card, 'span', 'm-chk', '✓');
+      add(card, 'div', 'm-ico', m.icon || '🏅');
+      add(card, 'div', 'm-name', m.name || '');
+      add(card, 'div', 'm-desc', m.desc || '');
+    });
   }
 
   /* ---------- 设置 ---------- */
@@ -607,8 +1422,10 @@
     el.sListen.checked = Q.opts.listen;
     el.sListen.disabled = !Q.canSpeak();
     el.sSound.checked = api.soundOn();
+    el.sMusic.checked = api.musicOn ? api.musicOn() : true;
     el.sRate.value = Q.opts.rate;
     el.sRateVal.textContent = (+Q.opts.rate).toFixed(1) + ' 倍速';
+    el.sHome.classList.toggle('hidden', !inGame);
   }
   function toggleBook(id) {
     var ids = Q.books.slice(), i = ids.indexOf(id);
@@ -637,25 +1454,85 @@
   /* ---------- 帮助 / 结算 ---------- */
   UI.openHelp = function () { open('help'); };
   UI.openWin = function (r) {
-    el.wP.textContent = r.gems >= r.gemTotal ? '怪盗被抓住了，单词宝石全部找回！'
-      : '怪盗被抓住了！地图里还藏着 ' + (r.gemTotal - r.gems) + ' 颗宝石，下次把它们全找回来吧';
-    el.wStats.innerHTML = '';
-    [['⏱ 用时', r.time], ['💎 宝石', r.gems + ' / ' + r.gemTotal], ['🎯 正确率', r.acc + '%'], ['📖 掌握单词', r.mastered + ' / ' + r.total]]
-      .forEach(function (p) {
-        var d = add(el.wStats, 'div', 'stat');
-        add(d, 'b', '', p[1]);
-        add(d, 'span', '', p[0]);
+    var isMp = !!(r.leaderboard && r.leaderboard.length);
+
+    /* 侦探评级印章 */
+    if (r.grade) {
+      el.wGrade.className = 'w-grade grade-' + r.grade;
+      el.wGrade.innerHTML = '<div class="w-grade-seal">' + esc(r.grade) + '</div>' +
+        '<div class="w-grade-info"><div class="w-grade-lbl">本局侦探评级</div>' +
+        '<div class="w-grade-title">' + esc(r.gradeTitle || '') + '</div></div>';
+      el.wGrade.classList.remove('hidden');
+    } else {
+      el.wGrade.classList.add('hidden');
+    }
+
+    /* 新解锁勋章 */
+    if (r.newMedals && r.newMedals.length) {
+      el.wMedals.innerHTML = '';
+      add(el.wMedals, 'div', 'w-medals-title', '✨ 解锁新勋章！');
+      var mRow = add(el.wMedals, 'div', 'w-medals-row');
+      r.newMedals.forEach(function (m) {
+        var chip = add(mRow, 'span', 'w-medal-chip', (m.icon || '🏅') + ' ' + (m.name || ''));
+        if (m.desc) chip.title = m.desc;
       });
+      el.wMedals.classList.remove('hidden');
+    } else {
+      el.wMedals.classList.add('hidden');
+    }
+
+    if (isMp) {
+      el.wP.textContent = r.headline || '侦探小队成功抓住了怪盗，全员脱险！';
+      el.wBoard.innerHTML = '';
+      var medals = ['🥇', '🥈', '🥉'];
+      r.leaderboard.forEach(function (row, idx) {
+        var sk = Net ? Net.skinOf(row.skin) : { body: '#ffd95a' };
+        var d = add(el.wBoard, 'div', 'w-rank' + (idx === 0 ? ' top1' : ''));
+        add(d, 'span', 'w-rank-no', medals[idx] || String(row.rank || (idx + 1)));
+        var dot = add(d, 'span', 'peer-dot');
+        dot.style.background = sk.body;
+        add(d, 'span', '', row.name + (row.id === r.selfId ? '（我）' : ''));
+        var comboPart = (row.maxCombo && row.maxCombo > 0) ? (' · 🔥×' + row.maxCombo) : '';
+        add(d, 'span', 'w-rank-meta', '💎' + row.gems + ' · 🎩' + row.bossHits + '击 · 🎯' + row.acc + '%' + comboPart);
+      });
+      el.wBoard.classList.remove('hidden');
+      el.wLobby.classList.remove('hidden');
+      el.wLobby.disabled = !r.isHost;
+      el.wLobby.textContent = r.isHost ? '🔄 返回房间大厅' : '⏳ 等待房主开下一局';
+      el.wAgain.classList.add('hidden');
+    } else {
+      el.wP.textContent = r.gems >= r.gemTotal ? '怪盗被抓住了，单词宝石全部找回！'
+        : '怪盗被抓住了！地图里还藏着 ' + (r.gemTotal - r.gems) + ' 颗宝石，下次把它们全找回来吧';
+      el.wBoard.classList.add('hidden');
+      el.wLobby.classList.add('hidden');
+      el.wAgain.classList.remove('hidden');
+    }
+
+    el.wStats.innerHTML = '';
+    var statList = [
+      ['⏱ 用时', r.time],
+      ['💎 宝石', r.gems + ' / ' + r.gemTotal],
+      ['🎯 正确率', r.acc + '%'],
+      ['📖 掌握单词', r.mastered + ' / ' + r.total]
+    ];
+    if (r.maxCombo != null && r.maxCombo > 0) statList.push(['🔥 最高连击', '×' + r.maxCombo]);
+    statList.forEach(function (p) {
+      var d = add(el.wStats, 'div', 'stat');
+      add(d, 'b', '', p[1]);
+      add(d, 'span', '', p[0]);
+    });
+
     el.wList.innerHTML = '';
-    if (!r.wrong.length) add(el.wList, 'div', 'empty', '全部答对，太厉害了！');
-    r.wrong.forEach(function (w) {
+    var wrongList = r.wrong || [];
+    if (!wrongList.length) add(el.wList, 'div', 'empty', '全部答对，太厉害了！');
+    wrongList.forEach(function (w) {
       var b = add(el.wList, 'button', 'w-row bad');
       add(b, 'span', 'w-e', w.e || '');
       add(b, 'span', 'w-w', w.w);
       add(b, 'span', 'w-z', w.zh);
       b.onclick = function () { Q.speak(w.w); };
     });
-    el.wPractice.classList.toggle('hidden', !r.wrong.length);
+    el.wPractice.classList.toggle('hidden', !wrongList.length);
     open('win');
   };
 

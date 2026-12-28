@@ -74,8 +74,24 @@
     this.clearAll = false;
     this.t = 0;
     this.dirty = true;
+    this.newlyExplored = [];
+    this._boostTarget = 0;
+    this._boostCur = 0;
+    this._inUpdate = false;
     this.buildLut();
   }
+
+  Fog.prototype.setRadiusBoost = function (extraTiles) {
+    var v = Number(extraTiles);
+    var next = isFinite(v) ? Math.max(-2.5, Math.min(12, v)) : 0;
+    if (next !== this._boostTarget) {
+      this._boostTarget = next;
+      this.dirty = true;
+    }
+  };
+  Fog.prototype.getRadiusBoost = function () {
+    return this._boostTarget;
+  };
 
   /* 每个雾像素 → 瓦片空间的采样位置 */
   Fog.prototype.buildLut = function () {
@@ -122,21 +138,35 @@
     return true;
   };
 
-  Fog.prototype.look = function (px, py, sight) {
+  Fog.prototype.lookMany = function (sources, sight) {
     var W = this.map.w, H = this.map.h, vis = this.vis, ex = this.explored, tg = this.target;
-    var cx = Math.floor(px), cy = Math.floor(py);
-    var R = this.heavy[cy * W + cx] ? 3.6 : 5.8, Ri = Math.ceil(R);
-    var x, y, i;
+    var playerBoost = this._inUpdate ? this._boostCur : this._boostTarget;
+    var i, s, x, y;
     for (i = 0; i < vis.length; i++) vis[i] = 0;
-    for (y = cy - Ri; y <= cy + Ri; y++) {
-      for (x = cx - Ri; x <= cx + Ri; x++) {
-        if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        var dx = x + 0.5 - px, dy = y + 0.5 - py;
-        if (dx * dx + dy * dy > R * R) continue;
-        if (!this.clear(px, py, x, y, sight)) continue;
-        i = y * W + x;
-        vis[i] = 1;
-        ex[i] = 1;
+    for (s = 0; s < sources.length; s++) {
+      var src = sources[s];
+      if (!src) continue;
+      var px = src.x, py = src.y;
+      var cx = Math.floor(px), cy = Math.floor(py);
+      if (cx < 0 || cy < 0 || cx >= W || cy >= H) continue;
+      var baseR = this.heavy[cy * W + cx] ? 3.6 : 5.8;
+      var srcBonus = (src.rBonus != null && isFinite(src.rBonus)) ? Number(src.rBonus) : 0;
+      var R = Math.max(1.5, baseR + (s === 0 ? playerBoost : 0) + srcBonus);
+      var Ri = Math.ceil(R);
+      var trackNew = (s === 0);
+      for (y = cy - Ri; y <= cy + Ri; y++) {
+        for (x = cx - Ri; x <= cx + Ri; x++) {
+          if (x < 0 || y < 0 || x >= W || y >= H) continue;
+          var dx = x + 0.5 - px, dy = y + 0.5 - py;
+          if (dx * dx + dy * dy > R * R) continue;
+          if (!this.clear(px, py, x, y, sight)) continue;
+          i = y * W + x;
+          vis[i] = 1;
+          if (!ex[i]) {
+            ex[i] = 1;
+            if (trackNew) this.newlyExplored.push(i);
+          }
+        }
       }
     }
     for (i = 0; i < tg.length; i++) {
@@ -145,9 +175,47 @@
     }
   };
 
-  Fog.prototype.update = function (dt, px, py, sight) {
+  Fog.prototype.look = function (px, py, sight) {
+    this.lookMany([{ x: px, y: py }], sight);
+  };
+
+  Fog.prototype.mergeExplored = function (indices) {
+    if (!indices || !indices.length) return;
+    var ex = this.explored, len = ex.length, changed = false;
+    for (var i = 0; i < indices.length; i++) {
+      var idx = indices[i] | 0;
+      if (idx >= 0 && idx < len && !ex[idx]) { ex[idx] = 1; changed = true; }
+    }
+    if (changed) this.dirty = true;
+  };
+
+  Fog.prototype.drainNewExplored = function () {
+    if (!this.newlyExplored.length) return null;
+    var out = this.newlyExplored;
+    this.newlyExplored = [];
+    return out;
+  };
+
+  Fog.prototype.update = function (dt, px, py, sight, extraSources) {
     this.t += dt;
-    this.look(px, py, sight);
+    var bd = this._boostTarget - this._boostCur;
+    if (bd > 0.005 || bd < -0.005) {
+      this._boostCur += bd * Math.min(1, dt * 4.8);
+    } else {
+      this._boostCur = this._boostTarget;
+    }
+    this._inUpdate = true;
+    try {
+      if (extraSources && extraSources.length) {
+        var list = [{ x: px, y: py }];
+        for (var s = 0; s < extraSources.length; s++) list.push(extraSources[s]);
+        this.lookMany(list, sight);
+      } else {
+        this.look(px, py, sight);
+      }
+    } finally {
+      this._inUpdate = false;
+    }
     var f = this.field, tg = this.target, k = Math.min(1, dt * 5.5), changed = false;
     for (var i = 0; i < f.length; i++) {
       var d = tg[i] - f[i];
@@ -165,7 +233,7 @@
     o.fillStyle = '#2a2450';
     o.fillRect(0, 0, pw, ph);
     var off = (this.t * 4) % cw;
-    o.globalAlpha = 0.95;
+    o.globalAlpha = 0.90 + 0.07 * Math.sin(this.t * 0.7);
     o.drawImage(this.cloud, -off, 0);
     o.drawImage(this.cloud, cw - off, 0);
     o.globalAlpha = 1;
@@ -181,6 +249,9 @@
   };
   Fog.prototype.reset = function () {
     this.clearAll = false;
+    this.newlyExplored = [];
+    this._boostTarget = 0;
+    this._boostCur = 0;
     for (var i = 0; i < this.explored.length; i++) {
       this.explored[i] = 0; this.vis[i] = 0; this.target[i] = 1; this.field[i] = 1;
     }
@@ -191,10 +262,11 @@
     return 1 - this.field[idx] * 0.55;
   };
 
-  /* ---------- 夜色光照（正片叠底） ---------- */
+  /* ---------- 夜色光照（正片叠底，支持彩色光源与呼吸脉动） ---------- */
   function Light() {
     this.c = mk(4, 4);
     this.g = this.c.getContext('2d');
+    this.t = 0;
   }
   Light.prototype.resize = function (vw, vh) {
     this.c.width = Math.ceil(vw / 4);
@@ -202,18 +274,30 @@
   };
   Light.prototype.draw = function (g, vw, vh, lights, ambient) {
     var c = this.g, k = 0.25;
+    this.t += 0.016;
     c.globalCompositeOperation = 'source-over';
     c.globalAlpha = 1;
     c.fillStyle = ambient;
     c.fillRect(0, 0, this.c.width, this.c.height);
     c.globalCompositeOperation = 'lighter';
     for (var i = 0; i < lights.length; i++) {
-      var L = lights[i], x = L.x * k, y = L.y * k, r = L.r * k;
+      var L = lights[i];
+      var pulse = L.pulse ? (1 + Math.sin(this.t * (L.pulseSpeed || 3.4) + (L.phase || i)) * (typeof L.pulse === 'number' ? L.pulse : 0.08)) : 1;
+      var x = L.x * k, y = L.y * k, r = L.r * k * pulse, a = Math.min(1, L.a * (0.94 + 0.06 * pulse));
       if (x + r < 0 || y + r < 0 || x - r > this.c.width || y - r > this.c.height) continue;
       var gr = c.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, 'rgba(255,238,196,' + L.a + ')');
-      gr.addColorStop(0.55, 'rgba(255,224,170,' + (L.a * 0.5) + ')');
-      gr.addColorStop(1, 'rgba(255,224,170,0)');
+      if (L.color && typeof L.color === 'string' && L.color.charAt(0) === '#') {
+        var rgb = S.hexToRgb(L.color);
+        var mid = 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',';
+        var hi = 'rgba(' + Math.min(255, rgb[0] + 45) + ',' + Math.min(255, rgb[1] + 45) + ',' + Math.min(255, rgb[2] + 45) + ',';
+        gr.addColorStop(0, hi + a + ')');
+        gr.addColorStop(0.55, mid + (a * 0.5) + ')');
+        gr.addColorStop(1, mid + '0)');
+      } else {
+        gr.addColorStop(0, 'rgba(255,238,196,' + a + ')');
+        gr.addColorStop(0.55, 'rgba(255,224,170,' + (a * 0.5) + ')');
+        gr.addColorStop(1, 'rgba(255,224,170,0)');
+      }
       c.fillStyle = gr;
       c.fillRect(x - r, y - r, r * 2, r * 2);
     }
