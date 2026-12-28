@@ -257,6 +257,9 @@ async function main() {
   const port = server.address().port;
   const base = 'http://127.0.0.1:' + port;
   const opened = [];
+  const opened2 = [];
+  let server2 = null;
+  let port2 = 0;
   let passed = 0;
 
   function pass(name) {
@@ -267,6 +270,12 @@ async function main() {
   async function track(path) {
     const c = await openClient(port, path);
     opened.push(c);
+    return c;
+  }
+
+  async function track2(path) {
+    const c = await openClient(port2, path);
+    opened2.push(c);
     return c;
   }
 
@@ -1108,10 +1117,512 @@ async function main() {
     Net.disconnect(true);
     pass('js/net.js 新增适配器方法（ping/cheer/boss_hit/answer_stat/mutator/powerup）载荷校验');
 
+    /* ---------- Wave 1：落点、状态清理、门槛、房主控制与重连 ---------- */
+
+    /* 10. 迟到玩家按 world.spawns[slot] 落点，hasMoved 随 move 翻转 */
+    const S1 = await track('/ws');
+    S1.send({ type: 'create_room', name: '落点房主', skin: 'yellow', levelId: 'manor', mode: 'coop', seed: 5, books: ['4a'], bossNeed: 3 });
+    const s1j = await S1.waitFor((m) => m.type === 'room_joined');
+    assert.match(s1j.reconnectToken, /^[0-9a-f]{24}$/);
+    assert.equal(typeof s1j.serverNow, 'number');
+    assert.equal(s1j.room.players[0].hasMoved, false);
+    assert.equal(s1j.room.players[0].offline, false);
+
+    S1.send({
+      type: 'start_game',
+      bossNeed: 3,
+      spawns: [{ x: 2.5, y: 3.5 }, { x: 11.25, y: 7.75 }],
+    });
+    const s1Start = await S1.waitFor((m) => m.type === 'game_start');
+    assert.equal(typeof s1Start.serverNow, 'number');
+    assert.equal(s1Start.room.players[0].x, 2.5);
+    assert.equal(s1Start.room.players[0].y, 3.5);
+
+    const S2 = await track('/ws');
+    S2.send({ type: 'join_room', code: s1j.room.code, name: '迟到蛋', skin: 'teal' });
+    const s2j = await S2.waitFor((m) => m.type === 'room_joined');
+    const lateP = s2j.room.players.find((p) => p.id === s2j.selfId);
+    assert.equal(lateP.slot, 1);
+    assert.equal(lateP.x, 11.25);
+    assert.equal(lateP.y, 7.75);
+    assert.equal(lateP.hasMoved, false);
+    assert.notEqual(lateP.x, 5.5);
+    assert.notEqual(lateP.y, 24.5);
+
+    S2.send({ type: 'move', x: 20, y: 21, moving: true });
+    const lateMove = await S1.waitFor((m) => m.type === 'player_move' && m.id === s2j.selfId);
+    assert.equal(lateMove.x, 20);
+    S2.send({ type: 'update_profile', ready: true });
+    const movedState = await S1.waitFor((m) => m.type === 'room_state'
+      && m.room.players.some((p) => p.id === s2j.selfId && p.hasMoved === true));
+    assert.equal(movedState.room.players.find((p) => p.id === s1j.selfId).hasMoved, false);
+    assert.equal(JSON.stringify(movedState.room).indexOf(s2j.reconnectToken), -1);
+    pass('迟到玩家按 world.spawns[slot] 落点且 hasMoved 随 move 翻转，重连令牌不外泄');
+
+    /* 11. Boss 被击败后广播 player_status 清掉「激战怪盗」状态标签 */
+    S1.send({ type: 'try_lock', entityId: 'boss', kind: 'boss', reqId: 'sb1' });
+    assert.equal((await S1.waitFor((m) => m.type === 'lock_result' && m.reqId === 'sb1')).ok, true);
+    S2.send({ type: 'try_lock', entityId: 'boss', kind: 'boss', reqId: 'sb2' });
+    assert.equal((await S2.waitFor((m) => m.type === 'lock_result' && m.reqId === 'sb2')).ok, true);
+    await S1.waitFor((m) => m.type === 'player_status' && m.playerId === s2j.selfId && m.status === 'boss');
+    S2.send({ type: 'answer_stat', ok: true, combo: 5 });
+    await S1.waitFor((m) => m.type === 'stats_update');
+
+    let sHp = s2j.room.world.bossHp;
+    let sLast = null;
+    while (sHp > 0) {
+      S1.send({ type: 'boss_hit', entityId: 'boss', damage: 2, crit: true });
+      const expectHp = Math.max(0, sHp - 2);
+      sLast = await S2.waitFor((m) => m.type === 'boss_update' && m.bossHp === expectHp);
+      sHp = expectHp;
+    }
+    assert.equal(sLast.defeated, true);
+    const clearA = await S1.waitFor((m) => m.type === 'player_status'
+      && m.playerId === s1j.selfId && m.status === 'idle' && m.statusText === '');
+    const clearB = await S2.waitFor((m) => m.type === 'player_status'
+      && m.playerId === s2j.selfId && m.status === 'idle' && m.statusText === '');
+    assert.equal(clearA.id, s1j.selfId);
+    assert.equal(clearA.text, '');
+    assert.equal(clearB.id, s2j.selfId);
+    pass('击败 Boss 后向全房间广播 player_status(idle) 清除残留的激战标签');
+
+    /* 12. minion_alert 中继与 move 携带 buffs 光环 */
+    S1.send({ type: 'minion_alert', entityId: 'minion-3', state: 'spotted', x: 4.5, y: 6.5 });
+    const alert = await S2.waitFor((m) => m.type === 'peer_minion_alert');
+    assert.equal(alert.playerId, s1j.selfId);
+    assert.equal(alert.name, '落点房主');
+    assert.equal(alert.skin, 'yellow');
+    assert.equal(alert.entityId, 'minion-3');
+    assert.equal(alert.state, 'spotted');
+    assert.equal(alert.x, 4.5);
+    assert.equal(alert.y, 6.5);
+    assert.equal(typeof alert.ts, 'number');
+    assert.equal(S1.queue.some((m) => m.type === 'peer_minion_alert'), false);
+    S1.send({ type: 'minion_alert', entityId: 'minion-3', state: 'bogus' });
+    S1.send({ type: 'emote', text: 'alert-barrier', icon: 'ok' });
+    await S2.waitFor((m) => m.type === 'player_emote' && m.text === 'alert-barrier');
+    await S1.waitFor((m) => m.type === 'player_emote' && m.text === 'alert-barrier');
+    assert.equal(S2.queue.some((m) => m.type === 'peer_minion_alert'), false);
+
+    S1.send({
+      type: 'move', x: 1, y: 2, moving: true, walk: 0.5, zone: 0,
+      buffs: { shield: 5, fever: 1, boots: 0, flare: true, dash: 'yes' },
+    });
+    const buffMove = await S2.waitFor((m) => m.type === 'player_move' && m.buffs);
+    assert.deepEqual(buffMove.buffs, { shield: 2, fever: true, boots: false, flare: true, dash: true });
+    S1.send({ type: 'move', x: 3, y: 4 });
+    const plainMove = await S2.waitFor((m) => m.type === 'player_move' && m.x === 3);
+    assert.equal('buffs' in plainMove, false);
+    pass('minion_alert 只中继合法状态给队友，move 仅在携带 buffs 时透传净化后的光环');
+
+    /* 13. 终局宝石门 gate '8' 门槛不能被客户端下调 */
+    S1.send({ type: 'complete_entity', entityId: 'gate-8', kind: 'gate', gateId: '8', gateNeed: 0 });
+    const gateDenied = await S1.waitFor((m) => m.type === 'error' && m.code === 'not_enough_gems');
+    assert.ok(gateDenied.message);
+    for (const gid of ['s-gem-1', 's-gem-2', 's-gem-3']) {
+      S1.send({ type: 'complete_entity', entityId: gid, kind: 'gem' });
+      await S2.waitFor((m) => m.type === 'world_event' && m.entityId === gid);
+    }
+    S1.send({ type: 'complete_entity', entityId: 'gate-8', kind: 'gate', gateId: '8', gateNeed: 0 });
+    const gateOk = await S1.waitFor((m) => m.type === 'world_event' && m.kind === 'gate');
+    assert.deepEqual(gateOk.gates, ['8']);
+    pass('gate 8 门槛以服务端 bossNeed 为准，客户端下调 gateNeed 无效');
+
+    /* 14. 合作模式 cheer 带 morale 士气标记，且不凭空赠送提示卡 */
+    S1.send({ type: 'cheer', toId: s2j.selfId, giftHint: true });
+    const morale = await S2.waitFor((m) => m.type === 'player_cheer');
+    assert.equal(morale.fromId, s1j.selfId);
+    assert.equal(morale.toId, s2j.selfId);
+    assert.equal(morale.morale, true);
+    assert.equal(morale.giftHint, false);
+    pass('合作模式 cheer 广播 morale: true 且 giftHint 保持 false');
+
+    /* 15. trigger_exit 清理残留锁与状态、game_win 附带 awards、结算期拒绝加入 */
+    S1.send({ type: 'try_lock', entityId: 'exit-lock', kind: 'gem', reqId: 'xl1' });
+    assert.equal((await S1.waitFor((m) => m.type === 'lock_result' && m.reqId === 'xl1')).ok, true);
+    await S2.waitFor((m) => m.type === 'entity_lock' && m.entityId === 'exit-lock');
+    S1.send({ type: 'trigger_exit' });
+    const sWin = await S1.waitFor((m) => m.type === 'game_win');
+    await S2.waitFor((m) => m.type === 'entity_unlock' && m.entityId === 'exit-lock');
+    assert.equal(sWin.leaderboard.length, 2);
+    assert.ok(Array.isArray(sWin.awards));
+    assert.ok(sWin.awards.every((a) => a.id && a.icon && a.title && a.playerId && a.name && typeof a.value === 'number'));
+    const firstExit = sWin.awards.find((a) => a.id === 'first_exit');
+    assert.equal(firstExit.playerId, s1j.selfId);
+    assert.equal(firstExit.name, '落点房主');
+    const slayer = sWin.awards.find((a) => a.id === 'boss_slayer');
+    assert.equal(slayer.playerId, s1j.selfId);
+    assert.ok(slayer.value > 0);
+    const gemKing = sWin.awards.find((a) => a.id === 'gem_king');
+    assert.equal(gemKing.icon, '💎');
+    assert.equal(gemKing.title, '寻宝王');
+    assert.equal(gemKing.playerId, s1j.selfId);
+    assert.equal(gemKing.value, 3);
+    const comboMaster = sWin.awards.find((a) => a.id === 'combo_master');
+    assert.equal(comboMaster.icon, '🔥');
+    assert.equal(comboMaster.playerId, s2j.selfId);
+    assert.equal(comboMaster.value, 5);
+    assert.equal(sWin.awards.some((a) => a.id === 'sharpshooter'), true);
+
+    const F = await track('/ws');
+    F.send({ type: 'join_room', code: s1j.room.code, name: '结算期加入', skin: 'pink' });
+    const finErr = await F.waitFor((m) => m.type === 'error');
+    assert.equal(finErr.code, 'game_finished');
+    assert.equal(finErr.message, '这局冒险刚刚结束，等房主返回大厅再加入吧');
+
+    S1.send({ type: 'return_lobby' });
+    const lobbyAgain = await S2.waitFor((m) => m.type === 'room_state' && m.room.phase === 'lobby');
+    assert.equal(Object.keys(lobbyAgain.room.world.locks).length, 0);
+    assert.equal(lobbyAgain.room.players.every((p) => p.status === 'idle' && p.statusText === ''), true);
+    pass('trigger_exit 清空锁与状态、game_win 附带 awards，结算期加入得到 game_finished');
+
+    /* 16. 房主锁房：room_locked 拒绝加入，解锁后恢复 */
+    S1.send({ type: 'update_room', locked: true });
+    const lockedState = await S2.waitFor((m) => m.type === 'room_state' && m.room.config.locked === true);
+    assert.equal(lockedState.room.config.locked, true);
+    F.send({ type: 'join_room', code: s1j.room.code, name: '锁房测试', skin: 'pink' });
+    const lockErr = await F.waitFor((m) => m.type === 'error');
+    assert.equal(lockErr.code, 'room_locked');
+    assert.equal(lockErr.message, '房主已锁定房间，暂不接受新成员加入');
+    S1.send({ type: 'update_room', locked: false });
+    await S2.waitFor((m) => m.type === 'room_state' && m.room.config.locked === false);
+    F.send({ type: 'join_room', code: s1j.room.code, name: '解锁加入', skin: 'pink' });
+    const fj = await F.waitFor((m) => m.type === 'room_joined');
+    assert.equal(fj.room.players.length, 3);
+    assert.equal(fj.room.config.locked, false);
+    pass('房主锁定房间后新成员得到 room_locked，解锁后可正常加入');
+
+    /* 17. 踢人与移交房主 */
+    const K1 = await track('/ws');
+    K1.send({ type: 'create_room', name: '一号', skin: 'yellow', mode: 'coop', books: ['4a'] });
+    const k1j = await K1.waitFor((m) => m.type === 'room_joined');
+    const K2 = await track('/ws');
+    K2.send({ type: 'join_room', code: k1j.room.code, name: '二号', skin: 'teal' });
+    const k2j = await K2.waitFor((m) => m.type === 'room_joined');
+    const K3 = await track('/ws');
+    K3.send({ type: 'join_room', code: k1j.room.code, name: '三号', skin: 'pink' });
+    const k3j = await K3.waitFor((m) => m.type === 'room_joined');
+    await K1.waitFor((m) => m.type === 'room_state' && m.room.players.length === 3);
+
+    K2.send({ type: 'kick_player', targetId: k3j.selfId });
+    K2.send({ type: 'emote', text: 'kick-barrier', icon: 'ok' });
+    await K3.waitFor((m) => m.type === 'player_emote' && m.text === 'kick-barrier');
+    await K1.waitFor((m) => m.type === 'player_emote' && m.text === 'kick-barrier');
+    assert.equal(K3.queue.some((m) => m.type === 'kicked'), false);
+
+    K1.send({ type: 'transfer_host', targetId: k2j.selfId });
+    const handed = await K3.waitFor((m) => m.type === 'room_state' && m.notice === '房主已移交给 二号');
+    assert.equal(handed.room.hostId, k2j.selfId);
+    assert.equal(handed.room.players.find((p) => p.id === k2j.selfId).isHost, true);
+    assert.equal(handed.room.players.find((p) => p.id === k1j.selfId).isHost, false);
+
+    K2.send({ type: 'kick_player', targetId: k3j.selfId });
+    const kicked = await K3.waitFor((m) => m.type === 'kicked');
+    assert.equal(kicked.message, '你已被房主请出房间');
+    const kickNotice = await K1.waitFor((m) => m.type === 'room_state' && m.notice === '三号 已被请出房间');
+    assert.equal(kickNotice.room.players.some((p) => p.id === k3j.selfId), false);
+    assert.equal(kickNotice.room.players.length, 2);
+    pass('非房主不能踢人；transfer_host 移交后新房主可 kick_player');
+
+    /* 18. ping_rtt 在房间外也可用 */
+    const PR = await track('/ws');
+    PR.send({ type: 'ping_rtt', t: 12345 });
+    const pongRtt = await PR.waitFor((m) => m.type === 'pong_rtt');
+    assert.equal(pongRtt.t, 12345);
+    assert.equal(typeof pongRtt.serverNow, 'number');
+    pass('ping_rtt 立即回 pong_rtt（房间外同样可用）');
+
+    /* 19. 对战 use_hint 广播 stats_update */
+    const VH = await track('/ws');
+    VH.send({ type: 'create_room', name: '提示对战', skin: 'purple', mode: 'versus', books: ['4a'] });
+    const vhj = await VH.waitFor((m) => m.type === 'room_joined');
+    VH.send({ type: 'start_game' });
+    await VH.waitFor((m) => m.type === 'game_start');
+    VH.send({ type: 'complete_entity', entityId: 'vh-chest', kind: 'chest' });
+    await VH.waitFor((m) => m.type === 'world_event' && m.entityId === 'vh-chest');
+    VH.send({ type: 'use_hint', reqId: 'vh1' });
+    const vhOk = await VH.waitFor((m) => m.type === 'hint_result' && m.reqId === 'vh1');
+    assert.equal(vhOk.ok, true);
+    assert.equal(vhOk.hints, 0);
+    const vhStats = await VH.waitFor((m) => m.type === 'stats_update');
+    assert.equal(vhStats.players.find((p) => p.id === vhj.selfId).hints, 0);
+    pass('对战模式 use_hint 扣卡后广播 stats_update');
+
+    /* 20. HEAD 请求不返回响应体 */
+    const headApi = await fetch(base + '/api/health', { method: 'HEAD' });
+    assert.equal(headApi.status, 200);
+    assert.equal(await headApi.text(), '');
+    const headStatic = await fetch(base + '/js/net.js', { method: 'HEAD' });
+    assert.equal(headStatic.status, 200);
+    assert.equal(await headStatic.text(), '');
+    assert.ok(Number(headStatic.headers.get('content-length')) > 0);
+    const headRoom = await fetch(base + '/api/room/' + s1j.room.code, { method: 'HEAD' });
+    assert.equal(headRoom.status, 200);
+    assert.equal(await headRoom.text(), '');
+    pass('HEAD 请求只回响应头，不返回响应体');
+
+    /* 21. 选择性重连宽限期（reconnectGraceMs=600） */
+    server2 = createServer({ reconnectGraceMs: 600 });
+    await new Promise((resolve, reject) => {
+      server2.once('error', reject);
+      server2.listen(0, '127.0.0.1', resolve);
+    });
+    port2 = server2.address().port;
+
+    const R1 = await track2('/ws');
+    R1.send({ type: 'create_room', name: '重连房主', skin: 'yellow', mode: 'coop', books: ['4a'], supportsReconnect: true });
+    const r1j = await R1.waitFor((m) => m.type === 'room_joined');
+    assert.match(r1j.reconnectToken, /^[0-9a-f]{24}$/);
+    const R2 = await track2('/ws');
+    R2.send({ type: 'join_room', code: r1j.room.code, name: '重连队友', skin: 'teal', supportsReconnect: true });
+    const r2j = await R2.waitFor((m) => m.type === 'room_joined');
+    await R1.waitFor((m) => m.type === 'room_state' && m.notice === '重连队友 加入了房间');
+    R1.send({ type: 'start_game' });
+    await R1.waitFor((m) => m.type === 'game_start');
+    await R2.waitFor((m) => m.type === 'game_start');
+
+    R2.send({ type: 'try_lock', entityId: 'rc-gem', kind: 'gem', reqId: 'rc1' });
+    assert.equal((await R2.waitFor((m) => m.type === 'lock_result' && m.reqId === 'rc1')).ok, true);
+    await R1.waitFor((m) => m.type === 'entity_lock' && m.entityId === 'rc-gem');
+    R2.send({ type: 'answer_stat', ok: true, combo: 4 });
+    await R1.waitFor((m) => m.type === 'stats_update');
+
+    R2.close();
+    const offMsg = await R1.waitFor((m) => m.type === 'player_connection' && m.playerId === r2j.selfId && m.offline === true);
+    assert.equal(offMsg.name, '重连队友');
+    assert.equal(offMsg.graceMs, 600);
+    await R1.waitFor((m) => m.type === 'entity_unlock' && m.entityId === 'rc-gem');
+    const offState = await R1.waitFor((m) => m.type === 'room_state'
+      && m.room.players.some((p) => p.id === r2j.selfId && p.offline === true));
+    assert.equal(Object.keys(offState.room.world.locks).length, 0);
+    assert.equal(JSON.stringify(offState.room).indexOf(r2j.reconnectToken), -1);
+
+    const R3 = await track2('/ws');
+    R3.send({ type: 'reconnect_room', code: r1j.room.code, playerId: r2j.selfId, token: 'deadbeef' });
+    const badToken = await R3.waitFor((m) => m.type === 'error');
+    assert.equal(badToken.code, 'reconnect_failed');
+    assert.equal(badToken.message, '重连已过期或房间已关闭');
+
+    R3.send({ type: 'reconnect_room', code: r1j.room.code, playerId: r2j.selfId, token: r2j.reconnectToken });
+    const reJoined = await R3.waitFor((m) => m.type === 'room_joined');
+    assert.equal(reJoined.selfId, r2j.selfId);
+    assert.equal(reJoined.reconnected, true);
+    assert.equal(reJoined.reconnectToken, r2j.reconnectToken);
+    const backMe = reJoined.room.players.find((p) => p.id === r2j.selfId);
+    assert.equal(backMe.offline, false);
+    assert.equal(backMe.slot, 1);
+    assert.equal(backMe.right, 1);
+    assert.equal(backMe.maxCombo, 4);
+    await R1.waitFor((m) => m.type === 'player_connection' && m.playerId === r2j.selfId && m.offline === false);
+    R3.send({ type: 'emote', text: 'reconnected-ok', icon: 'ok' });
+    await R1.waitFor((m) => m.type === 'player_emote' && m.text === 'reconnected-ok');
+
+    /* 同一条仍在线的连接再次携带令牌重连，不能把玩家从房间里摘掉 */
+    R3.send({ type: 'reconnect_room', code: r1j.room.code, playerId: r2j.selfId, token: r2j.reconnectToken });
+    const sameSock = await R3.waitFor((m) => m.type === 'room_joined' && m.reconnected === true);
+    const sameMe = sameSock.room.players.find((p) => p.id === r2j.selfId);
+    assert.ok(sameMe, '同一连接重连后玩家必须仍在房间里');
+    assert.equal(sameMe.offline, false);
+    assert.equal(sameMe.slot, 1);
+    assert.equal(sameMe.right, 1);
+    assert.equal(sameSock.room.players.length, 2);
+    R3.send({ type: 'emote', text: 'same-sock', icon: 'ok' });
+    await R1.waitFor((m) => m.type === 'player_emote' && m.text === 'same-sock');
+    pass('支持重连的客户端掉线进入宽限期：标记 offline、释放锁，凭令牌恢复玩家与战绩');
+
+    R1.close();
+    await R3.waitFor((m) => m.type === 'player_connection' && m.playerId === r1j.selfId && m.offline === true);
+    const expired = await R3.waitFor((m) => m.type === 'room_state'
+      && !m.room.players.some((p) => p.id === r1j.selfId), 3000);
+    assert.equal(expired.room.hostId, r2j.selfId);
+    assert.match(expired.notice, /离开了房间/);
+
+    const L1 = await track2('/ws');
+    L1.send({ type: 'create_room', name: '旧版房主', skin: 'yellow', mode: 'coop', books: ['4a'] });
+    const l1j = await L1.waitFor((m) => m.type === 'room_joined');
+    const L2 = await track2('/ws');
+    L2.send({ type: 'join_room', code: l1j.room.code, name: '旧版队友', skin: 'teal' });
+    const l2j = await L2.waitFor((m) => m.type === 'room_joined');
+    L1.close();
+    const legacy = await Promise.race([
+      L2.waitFor((m) => m.type === 'room_state' && m.room.hostId === l2j.selfId),
+      delay(400).then(() => null),
+    ]);
+    assert.ok(legacy, '未声明 supportsReconnect 的客户端必须立即离场，不能等宽限期');
+    assert.equal(legacy.room.players.some((p) => p.id === l1j.selfId), false);
+    pass('宽限期到期移除玩家并迁移房主；未声明 supportsReconnect 的旧客户端立即离场');
+
+    /* 22. js/net.js 重连、RTT 与房主控制方法 */
+    const sent2 = [];
+    const sockets = [];
+    function FakeSocket(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.sent = [];
+      sockets.push(this);
+    }
+    FakeSocket.prototype.send = function (txt) {
+      const parsed = JSON.parse(txt);
+      this.sent.push(parsed);
+      sent2.push(parsed);
+    };
+    FakeSocket.prototype.close = function () { this.readyState = 3; };
+
+    const events2 = [];
+    const sandbox2 = {
+      window: { location: { protocol: 'http:', host: '127.0.0.1:1234', pathname: '/' } },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      performance: { now: () => Date.now() },
+      console: console,
+      setTimeout: setTimeout,
+      clearTimeout: clearTimeout,
+      setInterval: setInterval,
+      clearInterval: clearInterval,
+      WebSocket: function (url) {
+        const s = new FakeSocket(url);
+        setTimeout(() => { if (s.onopen) s.onopen(); }, 0);
+        return s;
+      },
+    };
+    vm.runInNewContext(netSrc, sandbox2);
+    const N2 = sandbox2.window.EG.Net;
+    N2.on((m) => events2.push(m));
+    await N2.connect('ws://127.0.0.1:1234/ws');
+    const mainSock = sockets[0];
+
+    N2.createRoom({ name: '测', skin: 'yellow' });
+    N2.joinRoom('abcd', { name: '测2', skin: 'teal' });
+    N2.kickPlayer('p_1');
+    N2.transferHost('p_2');
+    N2.rematch({ bossNeed: 12, spawns: [{ x: 1, y: 2 }] });
+    N2.sendMinionAlert('m-1', 'spotted', 3.456, 7.891);
+    N2.sendMove({ x: 1.234, y: 2.345, flip: true, back: false, moving: true, walk: 1.25, mood: 'run', zone: 2, buffs: { shield: 1, fever: true } }, true);
+    N2.sendMove({ x: 5, y: 6 }, true);
+    const snap = sent2.slice();
+    assert.equal(snap[0].type, 'create_room');
+    assert.equal(snap[0].supportsReconnect, true);
+    assert.equal(snap[1].type, 'join_room');
+    assert.equal(snap[1].supportsReconnect, true);
+    assert.equal(snap[1].code, 'ABCD');
+    assert.deepEqual(snap[2], { type: 'kick_player', targetId: 'p_1' });
+    assert.deepEqual(snap[3], { type: 'transfer_host', targetId: 'p_2' });
+    assert.equal(snap[4].type, 'start_game');
+    assert.equal(snap[4].bossNeed, 12);
+    assert.deepEqual(snap[5], { type: 'minion_alert', entityId: 'm-1', state: 'spotted', x: 3.46, y: 7.89 });
+    assert.equal(snap[6].type, 'move');
+    assert.deepEqual(snap[6].buffs, { shield: 1, fever: true });
+    assert.equal(snap[7].type, 'move');
+    assert.equal('buffs' in snap[7], false);
+
+    mainSock.onmessage({
+      data: JSON.stringify({
+        type: 'room_joined',
+        selfId: 'p_me',
+        room: { code: 'WXYZ', hostId: 'p_me', players: [{ id: 'p_me' }] },
+        reconnectToken: 'tok123',
+        serverNow: Date.now() + 500,
+      }),
+    });
+    assert.equal(N2.selfId, 'p_me');
+    assert.equal(N2.room.code, 'WXYZ');
+    assert.equal(N2.reconnectToken, 'tok123');
+    assert.ok(Math.abs(N2.serverOffsetMs - 500) < 300);
+    assert.ok(Math.abs(N2.serverNow() - (Date.now() + N2.serverOffsetMs)) < 100);
+
+    const t0 = Date.now();
+    mainSock.onmessage({ data: JSON.stringify({ type: 'pong_rtt', t: t0 - 42, serverNow: t0 }) });
+    assert.ok(N2.getPingMs() >= 42);
+    assert.equal(events2.some((e) => e.type === '_rtt' && e.ms === N2.getPingMs()), true);
+
+    mainSock.onclose();
+    const rcEvent = events2.find((e) => e.type === '_reconnecting');
+    assert.equal(rcEvent.attempt, 1);
+    assert.equal(rcEvent.maxAttempts, 4);
+    assert.equal(N2.reconnecting, true);
+    assert.equal(events2.some((e) => e.type === '_disconnected'), false);
+    await delay(1200);
+    assert.equal(sockets.length, 2);
+    const rcSock = sockets[1];
+    assert.deepEqual(rcSock.sent[0], { type: 'reconnect_room', code: 'WXYZ', playerId: 'p_me', token: 'tok123' });
+    rcSock.onmessage({
+      data: JSON.stringify({
+        type: 'room_joined',
+        selfId: 'p_me',
+        room: { code: 'WXYZ', hostId: 'p_me', players: [{ id: 'p_me' }] },
+        reconnectToken: 'tok123',
+        serverNow: Date.now(),
+        reconnected: true,
+      }),
+    });
+    assert.equal(N2.reconnecting, false);
+    assert.equal(N2.connected, true);
+    assert.equal(N2.room.code, 'WXYZ');
+    assert.equal(events2.some((e) => e.type === '_reconnected' && e.room && e.room.code === 'WXYZ'), true);
+
+    rcSock.onclose();
+    await delay(1200);
+    assert.equal(sockets.length, 3);
+    sockets[2].onmessage({ data: JSON.stringify({ type: 'error', code: 'reconnect_failed', message: 'x' }) });
+    const disc = events2.filter((e) => e.type === '_disconnected');
+    assert.equal(disc.length, 1);
+    assert.equal(disc[0].wasInRoom, true);
+    assert.equal(N2.reconnecting, false);
+    assert.equal(N2.room, null);
+
+    await N2.connect('ws://127.0.0.1:1234/ws');
+    const live = sockets[sockets.length - 1];
+    live.onmessage({
+      data: JSON.stringify({
+        type: 'room_joined',
+        selfId: 'p_me2',
+        room: { code: 'ZZZZ', hostId: 'p_me2', players: [{ id: 'p_me2' }] },
+        reconnectToken: 'tok999',
+        serverNow: Date.now(),
+      }),
+    });
+    const discBeforeKick = events2.filter((e) => e.type === '_disconnected').length;
+    live.onmessage({ data: JSON.stringify({ type: 'kicked', message: '你已被房主请出房间' }) });
+    assert.equal(N2.room, null);
+    assert.equal(N2.selfId, null);
+    assert.equal(N2.reconnectToken, null);
+    const kickedDisc = events2.filter((e) => e.type === '_disconnected');
+    assert.equal(kickedDisc.length, discBeforeKick + 1);
+    assert.equal(kickedDisc[kickedDisc.length - 1].wasInRoom, true);
+    live.onclose();
+    assert.equal(events2.filter((e) => e.type === '_disconnected').length, discBeforeKick + 1);
+    assert.equal(N2.reconnecting, false);
+
+    await N2.connect('ws://127.0.0.1:1234/ws');
+    const live2 = sockets[sockets.length - 1];
+    live2.onmessage({
+      data: JSON.stringify({
+        type: 'room_joined',
+        selfId: 'p_me3',
+        room: { code: 'YYYY', hostId: 'p_me3', players: [{ id: 'p_me3' }] },
+        reconnectToken: 'tok777',
+        serverNow: Date.now(),
+      }),
+    });
+    const sockCount = sockets.length;
+    live2.onclose();
+    assert.equal(N2.reconnecting, true);
+    N2.disconnect(true);
+    assert.equal(N2.reconnecting, false);
+    assert.equal(N2.room, null);
+    await delay(1200);
+    assert.equal(sockets.length, sockCount);
+    pass('js/net.js 自动退避重连、RTT 延迟与房主控制/小怪警报方法载荷校验');
+
     console.log('ALL PASSED (' + passed + ')');
   } finally {
     for (const c of opened) {
       try { c.close(); } catch (e) { /* 忽略 */ }
+    }
+    for (const c of opened2) {
+      try { c.close(); } catch (e) { /* 忽略 */ }
+    }
+    if (server2) {
+      try { server2.close(); } catch (e) { /* 忽略 */ }
     }
     await new Promise((resolve) => {
       const t = setTimeout(resolve, 800);

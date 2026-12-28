@@ -10,12 +10,18 @@ const crypto = require('crypto');
 const os = require('os');
 
 const MAX_PLAYERS = 4;
+const MAX_ROOMS = 200;
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LOCK_TTL_MS = 90000;
+const LOCK_SWEEP_MS = 10000;
+const RATE_WINDOW_MS = 1000;
+const RATE_MAX_PER_SEC = 150;
+const DEFAULT_RECONNECT_GRACE_MS = 25000;
 const VALID_SKINS = ['yellow', 'teal', 'pink', 'purple'];
 const VALID_MODES = ['coop', 'versus'];
 const VALID_LEVELS = ['asylum', 'manor', 'clockwork', 'random'];
 const VALID_MUTATORS = ['standard', 'treasure', 'stealth', 'blitz'];
+const VALID_MINION_STATES = ['spotted', 'lost', 'ambush'];
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME = 1024 * 1024;
 const HEARTBEAT_MS = 25000;
@@ -35,6 +41,11 @@ function createServer(options) {
   const rootDir = path.resolve((options && options.root) || __dirname);
   let rootReal = rootDir;
   try { rootReal = fs.realpathSync(rootDir); } catch (e) { /* 保持 rootDir */ }
+
+  const rawGrace = options && options.reconnectGraceMs;
+  const graceMs = (rawGrace != null && Number.isFinite(Number(rawGrace)) && Number(rawGrace) >= 0)
+    ? Math.trunc(Number(rawGrace))
+    : DEFAULT_RECONNECT_GRACE_MS;
 
   const rooms = new Map();
   const clients = new Set();
@@ -107,6 +118,32 @@ function createServer(options) {
     return 6 + Math.max(0, n - 1) * 2;
   }
 
+  function cleanSpawns(spawns) {
+    if (!Array.isArray(spawns)) return [];
+    const out = [];
+    for (let i = 0; i < spawns.length && out.length < MAX_PLAYERS; i++) {
+      const sp = spawns[i];
+      if (!sp || typeof sp !== 'object') { out.push(null); continue; }
+      const x = Number(sp.x);
+      const y = Number(sp.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) { out.push(null); continue; }
+      out.push({ x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+    }
+    return out;
+  }
+
+  function cleanBuffs(buffs) {
+    if (!buffs || typeof buffs !== 'object' || Array.isArray(buffs)) return null;
+    const shield = Number(buffs.shield);
+    return {
+      shield: Number.isFinite(shield) ? Math.max(0, Math.min(2, Math.trunc(shield))) : 0,
+      fever: !!buffs.fever,
+      boots: !!buffs.boots,
+      flare: !!buffs.flare,
+      dash: !!buffs.dash,
+    };
+  }
+
   function makePlayer(o) {
     return {
       id: o.id,
@@ -131,6 +168,12 @@ function createServer(options) {
       wrong: 0,
       bossHits: 0,
       maxCombo: 0,
+      minionsBeaten: 0,
+      hasMoved: false,
+      offline: false,
+      supportsReconnect: !!o.supportsReconnect,
+      reconnectToken: crypto.randomBytes(12).toString('hex'),
+      _graceTimer: null,
     };
   }
 
@@ -150,6 +193,7 @@ function createServer(options) {
       takenPowerups: [],
       exitOpen: false,
       locks: {},
+      spawns: [],
     };
   }
 
@@ -177,6 +221,9 @@ function createServer(options) {
       wrong: p.wrong,
       bossHits: p.bossHits,
       maxCombo: p.maxCombo,
+      minionsBeaten: p.minionsBeaten || 0,
+      hasMoved: !!p.hasMoved,
+      offline: !!p.offline,
     };
   }
 
@@ -207,6 +254,7 @@ function createServer(options) {
         sharedBooks: !!room.config.sharedBooks,
         books: room.config.books.slice(),
         bossNeed: room.config.bossNeed,
+        locked: !!room.config.locked,
       },
       players: players,
       world: {
@@ -330,16 +378,14 @@ function createServer(options) {
     }
   }
 
-  function detachPlayer(client) {
-    const code = client.roomCode;
-    const pid = client.playerId;
-    client.roomCode = null;
-    client.playerId = null;
-    if (!code || !pid) return;
-    const room = rooms.get(code);
-    if (!room) return;
-    const player = room.players.get(pid);
-    const name = player ? player.name : '玩家';
+  function clearGrace(p) {
+    if (p && p._graceTimer) {
+      clearTimeout(p._graceTimer);
+      p._graceTimer = null;
+    }
+  }
+
+  function releaseLocksOf(room, pid) {
     const released = [];
     for (const eid of Object.keys(room.world.locks)) {
       const lock = room.world.locks[eid];
@@ -348,25 +394,113 @@ function createServer(options) {
         released.push(eid);
       }
     }
-    room.players.delete(pid);
-    room.clients.delete(pid);
-    room.joinOrder = room.joinOrder.filter((x) => x !== pid);
     for (const eid of released) {
       broadcast(room, { type: 'entity_unlock', entityId: eid, playerId: pid });
     }
+    return released;
+  }
+
+  function removePlayerFromRoom(room, pid, notice) {
+    const player = room.players.get(pid);
+    const name = player ? player.name : '玩家';
+    if (player) clearGrace(player);
+    releaseLocksOf(room, pid);
+    room.players.delete(pid);
+    room.clients.delete(pid);
+    room.joinOrder = room.joinOrder.filter((x) => x !== pid);
     if (room.players.size === 0) {
       rooms.delete(room.code);
       return;
     }
-    if (room.hostId === pid) {
-      room.hostId = room.joinOrder[0];
+    if (room.hostId === pid || !room.players.has(room.hostId)) {
+      let next = '';
+      for (const id of room.joinOrder) {
+        const pl = room.players.get(id);
+        if (pl && !pl.offline) { next = id; break; }
+      }
+      if (!next) next = room.joinOrder[0] || room.players.keys().next().value;
+      room.hostId = next;
     }
     for (const pl of room.players.values()) pl.isHost = pl.id === room.hostId;
     broadcast(room, {
       type: 'room_state',
       room: serializeRoom(room),
-      notice: name + ' 离开了房间',
+      notice: notice || name + ' 离开了房间',
     });
+  }
+
+  function detachPlayer(client) {
+    const code = client.roomCode;
+    const pid = client.playerId;
+    client.roomCode = null;
+    client.playerId = null;
+    if (!code || !pid) return;
+    const room = rooms.get(code);
+    if (!room) return;
+    removePlayerFromRoom(room, pid);
+  }
+
+  function statusEvent(id, status, text) {
+    return {
+      type: 'player_status',
+      id: id,
+      playerId: id,
+      status: status,
+      text: text,
+      statusText: text,
+    };
+  }
+
+  function markOffline(room, p) {
+    releaseLocksOf(room, p.id);
+    if (p.status !== 'idle' || p.statusText !== '') {
+      p.status = 'idle';
+      p.statusText = '';
+      broadcast(room, statusEvent(p.id, 'idle', ''));
+    }
+    p.offline = true;
+    room.clients.delete(p.id);
+    clearGrace(p);
+    p._graceTimer = setTimeout(() => {
+      p._graceTimer = null;
+      if (rooms.get(room.code) !== room) return;
+      if (room.players.get(p.id) !== p) return;
+      removePlayerFromRoom(room, p.id, p.name + ' 离开了房间');
+    }, graceMs);
+    if (p._graceTimer && typeof p._graceTimer.unref === 'function') p._graceTimer.unref();
+    broadcast(room, {
+      type: 'player_connection',
+      playerId: p.id,
+      name: p.name,
+      offline: true,
+      graceMs: graceMs,
+    });
+    broadcast(room, {
+      type: 'room_state',
+      room: serializeRoom(room),
+      notice: p.name + ' 暂时掉线了',
+    });
+  }
+
+  /* 意外掉线（socket 关闭而非主动 leave_room）：支持重连的客户端进入宽限期，其余立即离场 */
+  function handleUnexpectedClose(client) {
+    const code = client.roomCode;
+    const pid = client.playerId;
+    client.roomCode = null;
+    client.playerId = null;
+    if (!code || !pid) return;
+    const room = rooms.get(code);
+    if (!room) return;
+    const p = room.players.get(pid);
+    if (!p) {
+      room.clients.delete(pid);
+      return;
+    }
+    if (p.supportsReconnect && graceMs > 0 && (room.phase === 'lobby' || room.phase === 'playing')) {
+      markOffline(room, p);
+      return;
+    }
+    removePlayerFromRoom(room, pid);
   }
 
   function destroyClient(client, code, reason) {
@@ -381,7 +515,7 @@ function createServer(options) {
     }
     client.closed = true;
     try { if (client.socket && !client.socket.destroyed) client.socket.destroy(); } catch (e) { /* 忽略 */ }
-    try { detachPlayer(client); } catch (e) { /* 忽略 */ }
+    try { handleUnexpectedClose(client); } catch (e) { /* 忽略 */ }
   }
 
   function includesId(arr, id) {
@@ -410,7 +544,7 @@ function createServer(options) {
       if (!still) {
         pl.status = 'idle';
         pl.statusText = '';
-        broadcast(room, { type: 'player_status', id: pl.id, status: 'idle', text: '' });
+        broadcast(room, statusEvent(pl.id, 'idle', ''));
       }
     }
   }
@@ -418,7 +552,7 @@ function createServer(options) {
   function setIdle(room, p) {
     p.status = 'idle';
     p.statusText = '';
-    broadcast(room, { type: 'player_status', id: p.id, status: 'idle', text: '' });
+    broadcast(room, statusEvent(p.id, 'idle', ''));
   }
 
   function releaseLock(room, entityId, playerId) {
@@ -432,6 +566,10 @@ function createServer(options) {
 
   function onCreate(client, msg) {
     if (client.playerId) detachPlayer(client);
+    if (rooms.size >= MAX_ROOMS) {
+      send(client, { type: 'error', code: 'server_busy', message: '创建房间失败，请再试一次' });
+      return;
+    }
     let code = '';
     for (let i = 0; i < 32; i++) {
       const c = makeCode();
@@ -450,6 +588,7 @@ function createServer(options) {
       isHost: true,
       ready: true,
       slot: 0,
+      supportsReconnect: msg.supportsReconnect,
     });
     const room = {
       code: code,
@@ -463,6 +602,7 @@ function createServer(options) {
         sharedBooks: !!msg.sharedBooks,
         books: cleanBooks(msg.books),
         bossNeed: cleanBossNeed(msg.bossNeed, 20),
+        locked: !!msg.locked,
       },
       players: new Map([[id, player]]),
       clients: new Map([[id, client]]),
@@ -473,7 +613,13 @@ function createServer(options) {
     rooms.set(code, room);
     client.playerId = id;
     client.roomCode = code;
-    send(client, { type: 'room_joined', selfId: id, room: serializeRoom(room) });
+    send(client, {
+      type: 'room_joined',
+      selfId: id,
+      room: serializeRoom(room),
+      reconnectToken: player.reconnectToken,
+      serverNow: Date.now(),
+    });
   }
 
   function onJoin(client, msg) {
@@ -488,7 +634,14 @@ function createServer(options) {
       return;
     }
     if (client.roomCode === code && client.playerId && room.players.has(client.playerId)) {
-      send(client, { type: 'room_joined', selfId: client.playerId, room: serializeRoom(room) });
+      const self = room.players.get(client.playerId);
+      send(client, {
+        type: 'room_joined',
+        selfId: client.playerId,
+        room: serializeRoom(room),
+        reconnectToken: self.reconnectToken,
+        serverNow: Date.now(),
+      });
       return;
     }
     if (room.players.size >= MAX_PLAYERS) {
@@ -496,6 +649,22 @@ function createServer(options) {
         type: 'error',
         code: 'room_full',
         message: '房间已经满员了（最多 4 人）',
+      });
+      return;
+    }
+    if (room.config.locked) {
+      send(client, {
+        type: 'error',
+        code: 'room_locked',
+        message: '房主已锁定房间，暂不接受新成员加入',
+      });
+      return;
+    }
+    if (room.phase === 'finished') {
+      send(client, {
+        type: 'error',
+        code: 'game_finished',
+        message: '这局冒险刚刚结束，等房主返回大厅再加入吧',
       });
       return;
     }
@@ -510,7 +679,12 @@ function createServer(options) {
       isHost: false,
       ready: false,
       slot: slot,
+      supportsReconnect: msg.supportsReconnect,
     });
+    if (room.phase === 'playing' && room.world.spawns && room.world.spawns[slot]) {
+      player.x = room.world.spawns[slot].x;
+      player.y = room.world.spawns[slot].y;
+    }
     room.players.set(id, player);
     room.clients.set(id, client);
     room.joinOrder.push(id);
@@ -521,7 +695,13 @@ function createServer(options) {
       room.world.bossMaxHp = newMax;
       if (room.world.bossHp > newMax) room.world.bossHp = newMax;
     }
-    send(client, { type: 'room_joined', selfId: id, room: serializeRoom(room) });
+    send(client, {
+      type: 'room_joined',
+      selfId: id,
+      room: serializeRoom(room),
+      reconnectToken: player.reconnectToken,
+      serverNow: Date.now(),
+    });
     broadcast(room, {
       type: 'room_state',
       room: serializeRoom(room),
@@ -544,6 +724,7 @@ function createServer(options) {
     if (msg.sharedBooks != null) cfg.sharedBooks = !!msg.sharedBooks;
     if (msg.books != null) cfg.books = cleanBooks(msg.books);
     if (msg.bossNeed != null) cfg.bossNeed = cleanBossNeed(msg.bossNeed, cfg.bossNeed);
+    if (msg.locked != null) cfg.locked = !!msg.locked;
     broadcast(room, { type: 'room_state', room: serializeRoom(room) });
   }
 
@@ -585,9 +766,10 @@ function createServer(options) {
       takenPowerups: [],
       exitOpen: false,
       locks: {},
+      spawns: cleanSpawns(msg.spawns),
     };
     room.exploredSet = new Set();
-    const spawns = Array.isArray(msg.spawns) ? msg.spawns : null;
+    const spawns = room.world.spawns;
     for (const p of room.players.values()) {
       p.gems = 0;
       p.hints = 0;
@@ -595,9 +777,11 @@ function createServer(options) {
       p.wrong = 0;
       p.bossHits = 0;
       p.maxCombo = 0;
+      p.minionsBeaten = 0;
+      p.hasMoved = false;
       p.status = 'idle';
       p.statusText = '';
-      if (spawns) {
+      if (spawns.length) {
         const sp = spawns[p.slot];
         if (sp && Number.isFinite(Number(sp.x)) && Number.isFinite(Number(sp.y))) {
           p.x = Number(sp.x);
@@ -606,7 +790,7 @@ function createServer(options) {
       }
     }
     room.phase = 'playing';
-    broadcast(room, { type: 'game_start', room: serializeRoom(room) });
+    broadcast(room, { type: 'game_start', room: serializeRoom(room), serverNow: Date.now() });
   }
 
   function onReturnLobby(client) {
@@ -638,13 +822,14 @@ function createServer(options) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     p.x = x;
     p.y = y;
+    p.hasMoved = true;
     p.flip = !!msg.flip;
     p.back = !!msg.back;
     p.moving = !!msg.moving;
     p.walk = Number.isFinite(Number(msg.walk)) ? Number(msg.walk) : 0;
     p.mood = String(msg.mood || '').slice(0, 24);
     p.zone = Number.isFinite(Number(msg.zone)) ? Number(msg.zone) : p.zone;
-    broadcast(room, {
+    const out = {
       type: 'player_move',
       id: p.id,
       x: p.x,
@@ -655,7 +840,10 @@ function createServer(options) {
       walk: p.walk,
       mood: p.mood,
       zone: p.zone,
-    }, p.id);
+    };
+    const buffs = cleanBuffs(msg.buffs);
+    if (buffs) out.buffs = buffs;
+    broadcast(room, out, p.id);
   }
 
   function onExplore(client, msg) {
@@ -741,6 +929,7 @@ function createServer(options) {
       toId: target.id,
       toName: target.name,
       giftHint: gifted,
+      morale: room.config.mode === 'coop',
       fromHints: sender.hints,
       toHints: target.hints,
       players: summaryStats(room),
@@ -757,7 +946,7 @@ function createServer(options) {
     if (!p) return;
     p.status = String(msg.status == null ? '' : msg.status).slice(0, 16);
     p.statusText = String(msg.text == null ? '' : msg.text).slice(0, 24);
-    broadcast(room, { type: 'player_status', id: p.id, status: p.status, text: p.statusText });
+    broadcast(room, statusEvent(p.id, p.status, p.statusText));
   }
 
   function onTryLock(client, msg) {
@@ -789,7 +978,7 @@ function createServer(options) {
     if (kind === 'boss') {
       p.status = 'boss';
       p.statusText = '激战怪盗 🎩';
-      broadcast(room, { type: 'player_status', id: p.id, status: p.status, text: p.statusText });
+      broadcast(room, statusEvent(p.id, p.status, p.statusText));
       send(client, {
         type: 'lock_result',
         ok: true,
@@ -826,7 +1015,7 @@ function createServer(options) {
       name: p.name,
       kind: useKind,
     });
-    broadcast(room, { type: 'player_status', id: p.id, status: p.status, text: p.statusText });
+    broadcast(room, statusEvent(p.id, p.status, p.statusText));
   }
 
   function onUnlock(client, msg) {
@@ -834,15 +1023,19 @@ function createServer(options) {
     if (!room) return;
     const p = room.players.get(client.playerId);
     if (!p) return;
+    if (room.phase !== 'playing') return;
     const entityId = msg.entityId != null ? String(msg.entityId) : '';
     const lock = room.world.locks[entityId];
     if (lock && lock.playerId === p.id) {
       delete room.world.locks[entityId];
       broadcast(room, { type: 'entity_unlock', entityId: entityId, playerId: p.id });
     }
+    for (const other of Object.values(room.world.locks)) {
+      if (other && other.playerId === p.id) return;
+    }
     p.status = 'idle';
     p.statusText = '';
-    broadcast(room, { type: 'player_status', id: p.id, status: 'idle', text: '' });
+    broadcast(room, statusEvent(p.id, 'idle', ''));
   }
 
   function onAnswer(client, msg) {
@@ -893,6 +1086,7 @@ function createServer(options) {
         if (pl.status === 'boss') {
           pl.status = 'idle';
           pl.statusText = '';
+          broadcast(room, statusEvent(pl.id, 'idle', ''));
         }
       }
     }
@@ -951,6 +1145,7 @@ function createServer(options) {
     } else if (kind === 'minion') {
       if (!includesId(w.beaten, entityId)) {
         w.beaten.push(entityId);
+        p.minionsBeaten = (p.minionsBeaten || 0) + 1;
         changed = true;
       }
     } else if (kind === 'gate') {
@@ -962,6 +1157,10 @@ function createServer(options) {
           need = Number.isFinite(n) ? n : 0;
         } else if (gateId === '8') {
           need = room.config.bossNeed || 20;
+        }
+        if (gateId === '8') {
+          /* 终局宝石门的门槛以服务端配置为准，客户端不能下调 */
+          need = Math.max(Number(msg.gateNeed) || 0, Number(room.config.bossNeed) || 0);
         }
         if (need && w.gems < need) {
           releaseLock(room, entityId, p.id);
@@ -1023,6 +1222,7 @@ function createServer(options) {
       if (p.hints > 0) {
         p.hints -= 1;
         send(client, { type: 'hint_result', ok: true, hints: p.hints, reqId: reqId });
+        broadcast(room, { type: 'stats_update', players: summaryStats(room) });
       } else {
         send(client, { type: 'hint_result', ok: false, hints: 0, reqId: reqId });
       }
@@ -1037,12 +1237,57 @@ function createServer(options) {
     }
   }
 
+  function buildAwards(rows, exitById) {
+    const awards = [];
+    const topOf = function (key, min, id, icon, title) {
+      let best = null;
+      for (const r of rows) {
+        const v = r[key];
+        if (v == null || v < min) continue;
+        if (!best || v > best[key]) best = r;
+      }
+      if (best) awards.push({ id: id, icon: icon, title: title, playerId: best.id, name: best.name, value: best[key] });
+    };
+    topOf('gems', 1, 'gem_king', '💎', '寻宝王');
+    topOf('bossHits', 1, 'boss_slayer', '🎩', '怪盗克星');
+    topOf('maxCombo', 2, 'combo_master', '🔥', '连击大师');
+    let sharp = null;
+    for (const r of rows) {
+      if (!r.right && !r.wrong) continue;
+      if (!sharp || r.acc > sharp.acc) sharp = r;
+    }
+    if (sharp) {
+      awards.push({ id: 'sharpshooter', icon: '🎯', title: '神射手', playerId: sharp.id, name: sharp.name, value: sharp.acc });
+    }
+    const exiter = rows.find((r) => r.id === exitById);
+    awards.push({
+      id: 'first_exit',
+      icon: '🚪',
+      title: '率先突围',
+      playerId: exitById,
+      name: exiter ? exiter.name : '玩家',
+      value: 1,
+    });
+    return awards;
+  }
+
   function onTriggerExit(client) {
     const room = roomOf(client);
     if (!room || room.phase !== 'playing' || !room.world.exitOpen) return;
     const p = room.players.get(client.playerId);
     if (!p) return;
     room.phase = 'finished';
+    const staleLocks = Object.entries(room.world.locks);
+    room.world.locks = {};
+    for (const [eid, lock] of staleLocks) {
+      broadcast(room, { type: 'entity_unlock', entityId: eid, playerId: lock.playerId });
+    }
+    for (const pl of room.players.values()) {
+      if (pl.status === 'idle' && pl.statusText === '') continue;
+      pl.status = 'idle';
+      pl.statusText = '';
+      broadcast(room, statusEvent(pl.id, 'idle', ''));
+    }
     const elapsedSec = Math.max(1, Math.round((Date.now() - room.world.startedAt) / 1000));
     const rows = [...room.players.values()].map((pl) => {
       const total = pl.right + pl.wrong;
@@ -1086,7 +1331,108 @@ function createServer(options) {
       elapsedSec: elapsedSec,
       teamGems: room.world.gems,
       leaderboard: leaderboard,
+      awards: buildAwards(rows, p.id),
     });
+  }
+
+  function onKickPlayer(client, msg) {
+    const room = roomOf(client);
+    if (!room || room.hostId !== client.playerId || room.phase !== 'lobby') return;
+    const targetId = msg.targetId != null ? String(msg.targetId) : '';
+    if (!targetId || targetId === client.playerId) return;
+    const target = room.players.get(targetId);
+    if (!target) return;
+    clearGrace(target);
+    const tc = room.clients.get(targetId);
+    if (tc) {
+      send(tc, { type: 'kicked', message: '你已被房主请出房间' });
+      tc.roomCode = null;
+      tc.playerId = null;
+    }
+    removePlayerFromRoom(room, targetId, target.name + ' 已被请出房间');
+  }
+
+  function onTransferHost(client, msg) {
+    const room = roomOf(client);
+    if (!room || room.hostId !== client.playerId) return;
+    if (room.phase !== 'lobby' && room.phase !== 'finished') return;
+    const targetId = msg.targetId != null ? String(msg.targetId) : '';
+    if (!targetId || targetId === client.playerId) return;
+    const target = room.players.get(targetId);
+    if (!target || target.offline) return;
+    room.hostId = target.id;
+    for (const pl of room.players.values()) pl.isHost = pl.id === room.hostId;
+    broadcast(room, {
+      type: 'room_state',
+      room: serializeRoom(room),
+      notice: '房主已移交给 ' + target.name,
+    });
+  }
+
+  function onPingRtt(client, msg) {
+    send(client, { type: 'pong_rtt', t: msg.t, serverNow: Date.now() });
+  }
+
+  function onMinionAlert(client, msg) {
+    const room = roomOf(client);
+    if (!room || room.phase !== 'playing') return;
+    const p = room.players.get(client.playerId);
+    if (!p) return;
+    const entityId = msg.entityId != null ? String(msg.entityId).slice(0, 64) : '';
+    const state = msg.state != null ? String(msg.state) : '';
+    if (!entityId || !VALID_MINION_STATES.includes(state)) return;
+    const x = Number(msg.x);
+    const y = Number(msg.y);
+    broadcast(room, {
+      type: 'peer_minion_alert',
+      playerId: p.id,
+      name: p.name,
+      skin: p.skin,
+      entityId: entityId,
+      state: state,
+      x: Number.isFinite(x) ? x : p.x,
+      y: Number.isFinite(y) ? y : p.y,
+      ts: Date.now(),
+    }, p.id);
+  }
+
+  function onReconnect(client, msg) {
+    const code = String(msg.code || '').trim().toUpperCase();
+    const pid = msg.playerId != null ? String(msg.playerId) : '';
+    const token = msg.token != null ? String(msg.token) : '';
+    const room = rooms.get(code);
+    const p = room ? room.players.get(pid) : null;
+    if (!room || !p || !p.reconnectToken || !token || p.reconnectToken !== token) {
+      send(client, { type: 'error', code: 'reconnect_failed', message: '重连已过期或房间已关闭' });
+      return;
+    }
+    clearGrace(p);
+    const old = room.clients.get(pid);
+    if (old && old !== client) {
+      old.roomCode = null;
+      old.playerId = null;
+      try { destroyClient(old, 4000, 'replaced'); } catch (e) { /* 忽略 */ }
+    }
+    /* 同一条连接重复重连时 playerId 就是本人，不能 detach，否则会把玩家从房间删掉 */
+    if (client.playerId && client.playerId !== pid) detachPlayer(client);
+    room.clients.set(pid, client);
+    client.roomCode = code;
+    client.playerId = pid;
+    p.offline = false;
+    send(client, {
+      type: 'room_joined',
+      selfId: pid,
+      room: serializeRoom(room),
+      reconnectToken: p.reconnectToken,
+      serverNow: Date.now(),
+      reconnected: true,
+    });
+    broadcast(room, { type: 'player_connection', playerId: p.id, name: p.name, offline: false }, pid);
+    broadcast(room, {
+      type: 'room_state',
+      room: serializeRoom(room),
+      notice: p.name + ' 重新连上了',
+    }, pid);
   }
 
   const handlers = {
@@ -1110,6 +1456,11 @@ function createServer(options) {
     complete_entity: onComplete,
     use_hint: onUseHint,
     trigger_exit: onTriggerExit,
+    kick_player: onKickPlayer,
+    transfer_host: onTransferHost,
+    ping_rtt: onPingRtt,
+    minion_alert: onMinionAlert,
+    reconnect_room: onReconnect,
   };
 
   function deliver(client, opcode, payload) {
@@ -1126,6 +1477,13 @@ function createServer(options) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') return;
     const fn = handlers[msg.type];
     if (!fn) return;
+    const now = Date.now();
+    if (!client.rateStart || now - client.rateStart >= RATE_WINDOW_MS) {
+      client.rateStart = now;
+      client.rateCount = 0;
+    }
+    client.rateCount += 1;
+    if (client.rateCount > RATE_MAX_PER_SEC) return;
     try { fn(client, msg); } catch (e) { /* 业务异常不能打垮进程 */ }
   }
 
@@ -1273,6 +1631,8 @@ function createServer(options) {
       closed: false,
       finalized: false,
       closeSent: false,
+      rateStart: 0,
+      rateCount: 0,
     };
     clients.add(client);
     try { socket.setNoDelay(true); } catch (e) { /* 忽略 */ }
@@ -1372,7 +1732,7 @@ function createServer(options) {
     return false;
   }
 
-  function text(res, status, body) {
+  function text(res, status, body, head) {
     if (!res || res.writableEnded || res.headersSent) return;
     const buf = Buffer.from(String(body));
     res.writeHead(status, {
@@ -1380,10 +1740,11 @@ function createServer(options) {
       'Content-Length': buf.length,
       'Cache-Control': 'no-cache',
     });
-    res.end(buf);
+    if (head) res.end();
+    else res.end(buf);
   }
 
-  function json(res, status, obj) {
+  function json(res, status, obj, head) {
     if (!res || res.writableEnded || res.headersSent) return;
     const buf = Buffer.from(JSON.stringify(obj));
     res.writeHead(status, {
@@ -1391,7 +1752,8 @@ function createServer(options) {
       'Content-Length': buf.length,
       'Cache-Control': 'no-cache',
     });
-    res.end(buf);
+    if (head) res.end();
+    else res.end(buf);
   }
 
   function emptyRoomInfo() {
@@ -1406,19 +1768,19 @@ function createServer(options) {
     };
   }
 
-  async function serveStatic(res, rel) {
+  async function serveStatic(res, rel, head) {
     const abs = path.resolve(rootDir, rel);
-    if (!isInside(rootDir, abs)) return text(res, 403, 'Forbidden');
+    if (!isInside(rootDir, abs)) return text(res, 403, 'Forbidden', head);
     let real;
     try {
       real = await fs.promises.realpath(abs);
     } catch (e) {
-      return text(res, e && e.code === 'ENOENT' ? 404 : 500, e && e.code === 'ENOENT' ? 'Not Found' : 'Error');
+      return text(res, e && e.code === 'ENOENT' ? 404 : 500, e && e.code === 'ENOENT' ? 'Not Found' : 'Error', head);
     }
-    if (!isInside(rootReal, real)) return text(res, 403, 'Forbidden');
+    if (!isInside(rootReal, real)) return text(res, 403, 'Forbidden', head);
     let st;
-    try { st = await fs.promises.stat(real); } catch (e) { return text(res, 404, 'Not Found'); }
-    if (!st.isFile()) return text(res, 404, 'Not Found');
+    try { st = await fs.promises.stat(real); } catch (e) { return text(res, 404, 'Not Found', head); }
+    if (!st.isFile()) return text(res, 404, 'Not Found', head);
     const ext = path.extname(real).toLowerCase();
     const mime = MIME[ext] || 'application/octet-stream';
     const data = await fs.promises.readFile(real);
@@ -1429,12 +1791,14 @@ function createServer(options) {
     };
     if (ext === '.html' || ext === '.js' || ext === '.css') headers['Cache-Control'] = 'no-cache';
     res.writeHead(200, headers);
-    res.end(data);
+    if (head) res.end();
+    else res.end(data);
   }
 
   function handleHttp(req, res) {
     res.on('error', () => {});
     const method = req.method || 'GET';
+    const head = method === 'HEAD';
     if (method !== 'GET' && method !== 'HEAD') {
       if (!res.headersSent) {
         res.writeHead(405, { Allow: 'GET', 'Content-Type': 'text/plain; charset=utf-8' });
@@ -1443,25 +1807,20 @@ function createServer(options) {
       return;
     }
     const parsed = safePathname(req.url || '/');
-    if (parsed.blocked) return text(res, 403, 'Forbidden');
+    if (parsed.blocked) return text(res, 403, 'Forbidden', head);
     const pathname = parsed.pathname;
     if (pathname === '/api/health') {
       const c = counts();
       const body = { ok: true, rooms: c.rooms, players: c.players, uptime: uptimeSec() };
-      if (method === 'HEAD') {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
-        res.end();
-        return;
-      }
-      return json(res, 200, body);
+      return json(res, 200, body, head);
     }
     if (pathname.startsWith('/api/room/')) {
       let code = pathname.slice('/api/room/'.length);
       try { code = decodeURIComponent(code); } catch (e) { code = ''; }
       code = String(code || '').trim().toUpperCase();
-      if (!code || code.includes('/') || code.includes('..')) return json(res, 200, emptyRoomInfo());
+      if (!code || code.includes('/') || code.includes('..')) return json(res, 200, emptyRoomInfo(), head);
       const room = rooms.get(code);
-      if (!room) return json(res, 200, emptyRoomInfo());
+      if (!room) return json(res, 200, emptyRoomInfo(), head);
       return json(res, 200, {
         ok: true,
         exists: true,
@@ -1470,12 +1829,12 @@ function createServer(options) {
         maxPlayers: MAX_PLAYERS,
         levelId: room.config.levelId,
         mode: room.config.mode,
-      });
+      }, head);
     }
-    if (pathname.startsWith('/api/')) return text(res, 404, 'Not Found');
+    if (pathname.startsWith('/api/')) return text(res, 404, 'Not Found', head);
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-    if (!isAllowedRel(rel)) return text(res, 403, 'Forbidden');
-    serveStatic(res, rel).catch(() => text(res, 500, 'Error'));
+    if (!isAllowedRel(rel)) return text(res, 403, 'Forbidden', head);
+    serveStatic(res, rel, head).catch(() => text(res, 500, 'Error', head));
   }
 
   const server = http.createServer((req, res) => {
@@ -1506,10 +1865,29 @@ function createServer(options) {
   }, HEARTBEAT_MS);
   if (typeof timer.unref === 'function') timer.unref();
 
-  server.on('close', () => clearInterval(timer));
+  const lockSweep = setInterval(() => {
+    try {
+      for (const room of [...rooms.values()]) pruneLocks(room);
+    } catch (e) { /* 清锁失败不能打垮进程 */ }
+  }, LOCK_SWEEP_MS);
+  if (typeof lockSweep.unref === 'function') lockSweep.unref();
+
+  function clearAllGrace() {
+    for (const room of rooms.values()) {
+      for (const p of room.players.values()) clearGrace(p);
+    }
+  }
+
+  server.on('close', () => {
+    clearInterval(timer);
+    clearInterval(lockSweep);
+    clearAllGrace();
+  });
   const origClose = server.close.bind(server);
   server.close = function (cb) {
     clearInterval(timer);
+    clearInterval(lockSweep);
+    clearAllGrace();
     if (typeof server.closeAllConnections === 'function') {
       try { server.closeAllConnections(); } catch (e) { /* 忽略 */ }
     }
