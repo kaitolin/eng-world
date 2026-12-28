@@ -62,9 +62,23 @@
   var locking = false;
   var mpBossHp = 6, mpBossMaxHp = 6, mpBossPhase = 1;
   var gate8Sent = false;
+  var gate8SentAt = 0;
   var leaveCool = {};      /* entityId -> expireT，防止离开弹窗瞬间重复触发 */
   var lockToastT = 0;
   var savedBooksBackup = null;
+  var moraleT = 0;
+  var mpPingMs = null;
+  var loadSeq = 0;
+  var hitstopT = 0;
+  var flashT = 0;
+  var camLookX = 0, camLookY = 0;
+  var miniPingCd = 0;
+  var bossMusicLatched = false;
+  var minionRepathT = 0;
+  var gateNeedToastT = 0;
+  var pendingKickMsg = '';
+  var renderDt = 0.016;
+  var lastMinionRelay = {};
 
   /* ---------- 音频封装（优先 EG.Audio，缺省回退至内置 WebAudio） ---------- */
   var FALLBACK_SFX = {
@@ -103,13 +117,30 @@
     } catch (e) { /* 静默降级 */ }
   }
   function desiredMusicMode() {
-    if (state === 'loading' || state === 'title' || state === 'win') return 'title';
+    if (state === 'loading' || state === 'title' || state === 'win') {
+      bossMusicLatched = false;
+      return 'title';
+    }
     var ex = map ? exitEnt() : null;
-    if (ex && ex.open) return 'escape';
+    if (ex && ex.open) {
+      bossMusicLatched = false;
+      return 'escape';
+    }
     var bs = map ? bossEnt() : null;
     var inDirector = !!(map && zoneNow >= 0 && map.zones[zoneNow] && map.zones[zoneNow].id === 'director');
-    if (inBossQuiz || (bs && !bs.beaten && player && (inDirector || dist(bs) < 5.6))) return 'boss';
-    return 'explore';
+    var g8 = map && map.gates ? map.gates['8'] : null;
+    var wantBoss = false;
+    if (inBossQuiz) wantBoss = true;
+    else if (bs && !bs.beaten && player) {
+      if (inDirector) wantBoss = true;
+      else if (g8 && g8.open && sight) {
+        var bd = dist(bs);
+        var rad = bossMusicLatched ? 6.6 : 5.2;
+        if (bd < rad && losClear(player.x, player.y, bs.x, bs.y)) wantBoss = true;
+      }
+    }
+    bossMusicLatched = wantBoss;
+    return wantBoss ? 'boss' : 'explore';
   }
   function sfx(name, opts) {
     if (!cfg.sound) return;
@@ -276,9 +307,12 @@
     runBossHits = Math.max(0, s.runBossHits | 0);
     player.x = s.x;
     player.y = s.y;
+    var ziSave = Math.floor(player.y) * map.w + Math.floor(player.x);
+    if (ziSave >= 0 && ziSave < map.zoneOf.length) zoneNow = map.zoneOf[ziSave];
     for (var i = 0; i < fog.explored.length && i < s.explored.length; i++) fog.explored[i] = s.explored.charAt(i) === '1' ? 1 : 0;
     if (s.clear) fog.revealAll();
     rebuild();
+    if (fog && fog.invalidate) fog.invalidate();
   }
 
   /* ---------- 新手引导（3 步自动推进） ---------- */
@@ -302,9 +336,17 @@
       UI.onboard('2/3 集宝石开铁门，绕背小兵可 🥷 偷袭');
     } else if (stepNum === 3) {
       onboardStep3T = 0;
-      UI.onboard(isTouchHint
-        ? '3/3 点 🔦 探照扩视野，善用 🌀 传送阵与道具'
-        : '3/3 按 Q 探照扩视野，善用 🌀 传送阵与道具');
+      var hasPortal = false, pi;
+      for (pi = 0; pi < ents.length; pi++) if (ents[pi].type === 'portal') { hasPortal = true; break; }
+      if (hasPortal) {
+        UI.onboard(isTouchHint
+          ? '3/3 点 🔦 探照扩视野，善用 🌀 传送阵与道具'
+          : '3/3 按 Q 探照扩视野，善用 🌀 传送阵与道具');
+      } else {
+        UI.onboard(isTouchHint
+          ? '3/3 点 🔦 探照扩视野，路上的护盾、雷达和疾风靴都能捡'
+          : '3/3 按 Q 探照扩视野，路上的护盾、雷达和疾风靴都能捡');
+      }
     } else {
       UI.onboard('');
     }
@@ -333,6 +375,11 @@
   /* ---------- 特效：震屏、飘字、粒子 ---------- */
   function addShake(mag) {
     shakeMag = Math.min(18, Math.max(shakeMag, mag || 4));
+  }
+  function microHitstop() {
+    hitstopT = Math.max(hitstopT, 0.06);
+    flashT = Math.max(flashT, 0.06);
+    addShake(7);
   }
   function addFloat(wx, wy, text, col, ttl) {
     var p = WP(wx, wy);
@@ -388,6 +435,7 @@
     e.spotted = false;
     e.chasing = false;
     e.walk = (e.tx * 1.7 + e.ty) % 6.28;
+    e.dazzleT = 0;
     if (e.patrol && e.patrol.length >= 2) {
       var dx = e.patrol[1].x - e.patrol[0].x, dy = e.patrol[1].y - e.patrol[0].y;
       var l = Math.sqrt(dx * dx + dy * dy) || 1;
@@ -444,7 +492,16 @@
     entityLocks = {};
     locking = false;
     gate8Sent = false;
+    gate8SentAt = 0;
     leaveCool = {};
+    moraleT = 0;
+    hitstopT = 0;
+    flashT = 0;
+    camLookX = 0;
+    camLookY = 0;
+    bossMusicLatched = false;
+    minionRepathT = 0;
+    lastMinionRelay = {};
     clearJoy();
     rebuild();
     syncSkillsUI();
@@ -482,6 +539,7 @@
     }
     var prevState = state;
     state = 'loading';
+    var seq = ++loadSeq;
     map = EG.parseMap(levelId, seed, { mutator: mut });
     fog = new EG.Fog(map);
     chunks = {};
@@ -490,6 +548,7 @@
     for (var cy = 0; cy < ncy; cy++) for (var cx = 0; cx < ncx; cx++) list.push([cx, cy]);
     UI.loading(0.08);
     function stepChunk() {
+      if (seq !== loadSeq) return;
       var t0 = Date.now();
       while (i < list.length && Date.now() - t0 < 30) {
         var c = list[i++];
@@ -498,6 +557,7 @@
       UI.loading(0.1 + 0.85 * i / list.length);
       if (i < list.length) setTimeout(stepChunk, 0);
       else setTimeout(function () {
+        if (seq !== loadSeq) return;
         UI.loading(1);
         if (state === 'loading') state = prevState;
         if (done) done();
@@ -545,7 +605,7 @@
     return true;
   }
   function walkable(i) { return !map.solid[i] && !dyn[i]; }
-  function findPath(goals) {
+  function findPath(goals, targetEnt) {
     var W = map.w, H = map.h, s = Math.floor(player.y) * W + Math.floor(player.x);
     var isGoal = {}, k;
     for (k = 0; k < goals.length; k++) isGoal[goals[k]] = 1;
@@ -562,8 +622,10 @@
         var n = ny * W + nx;
         if (prev[n] >= 0 || map.solid[n]) continue;
         if (dyn[n]) {
-          var e = entAt[n];
-          if (!(e && e.type === 'gate' && !e.gate.open)) continue;
+          var ge = entAt[n];
+          var allowGate = !!(targetEnt && targetEnt.type === 'gate' && targetEnt.tx === nx && targetEnt.ty === ny
+            && ge && ge.type === 'gate' && ge.gate && !ge.gate.open);
+          if (!allowGate) continue;
         }
         prev[n] = c;
         q.push(n);
@@ -598,30 +660,48 @@
     if (!goals.length) return;
     setPath(findPath(goals), null);
   }
-  function goToEnt(e) {
+  function goToEnt(e, quiet) {
     var W = map.w, goals = [];
     var etx = Math.max(0, Math.min(W - 1, Math.floor(e.x)));
     var ety = Math.max(0, Math.min(map.h - 1, Math.floor(e.y)));
     var i = ety * W + etx;
-    if (walkable(i)) goals.push(i);
+    if (e.type === 'gate' && e.gate && !e.gate.open) goals.push(i);
+    else if (walkable(i)) goals.push(i);
     for (var k = 0; k < 4; k++) {
       var x = etx + NB[k][0], y = ety + NB[k][1];
       if (x < 0 || y < 0 || x >= W || y >= map.h) continue;
       i = y * W + x;
       if (walkable(i)) goals.push(i);
     }
-    setPath(findPath(goals), e);
+    var pth = findPath(goals, e);
+    if (quiet) {
+      if (!pth) { path = null; goal = null; return; }
+      path = pth.length ? pth : null;
+      goal = e;
+      if (e.type === 'minion') { e._aimX = e.x; e._aimY = e.y; }
+      if (!path) trigger(e, false);
+      return;
+    }
+    setPath(pth, e);
+    if (goal && goal.type === 'minion') { goal._aimX = goal.x; goal._aimY = goal.y; }
   }
 
   /* ---------- 主动技能 ---------- */
+  function cdScale() {
+    var meta = map && map.mutatorMeta;
+    var s = meta && typeof meta.cdScale === 'number' ? meta.cdScale : 1;
+    return (isFinite(s) && s > 0) ? s : 1;
+  }
+  function scaledDashMax() { return DASH_CD * cdScale(); }
+  function scaledFlareMax() { return FLARE_CD * cdScale(); }
   function syncSkillsUI() {
     if (!UI || typeof UI.skills !== 'function') return;
     UI.skills({
       dashCd: Math.max(0, dashCd),
-      dashMax: DASH_CD,
+      dashMax: scaledDashMax(),
       dashActive: dashT > 0,
       flareCd: Math.max(0, flareCd),
-      flareMax: FLARE_CD,
+      flareMax: scaledFlareMax(),
       flareActive: flareT > 0
     });
   }
@@ -630,7 +710,7 @@
     if (dashCd > 0) return false;
     audioUnlock();
     dashT = DASH_DUR;
-    dashCd = DASH_CD;
+    dashCd = scaledDashMax();
     sfx('dash');
     spawnTrail(player.x, player.y, false);
     addFloat(player.x, player.y, '⚡ 疾跑！', '#8ef2e6', 0.9);
@@ -643,7 +723,7 @@
     if (flareCd > 0) return false;
     audioUnlock();
     flareT = FLARE_DUR;
-    flareCd = FLARE_CD;
+    flareCd = scaledFlareMax();
     sfx('ping');
     burst(player.x, player.y, 2);
     addFloat(player.x, player.y, '🔦 提灯探照！', '#ffe08a', 1.1);
@@ -674,10 +754,8 @@
       UI.banner(map.zones[zi].name);
     }
     if (isMp()) {
-      Net.sendMove({
-        x: player.x, y: player.y, flip: player.flip, back: player.back,
-        moving: false, walk: player.walk, mood: 'happy', zone: zoneNow
-      }, true);
+      player.mood = 'happy';
+      Net.sendMove(movePayload(false), true);
     }
     advanceOnboard('portal');
     refreshObjective();
@@ -690,20 +768,27 @@
     moodT = 1.4;
     sfx('powerup');
     if (power === 'shield') {
-      shieldCount = Math.min(2, shieldCount + 1);
-      burst(px, py, 0);
-      addFloat(px, py, '🛡️ 护盾 ×' + shieldCount, '#6ec4ff', 1.35);
-      UI.toast('🛡️ 获得护盾！可抵挡一次答错扣血（当前 ×' + shieldCount + '）');
+      if (shieldCount >= 2) {
+        hints++;
+        burst(px, py, 0);
+        addFloat(px, py, '💡 +1', '#ffe08a', 1.35);
+        UI.toast('🛡️ 护盾已满，转化为 +1 提示卡！');
+      } else {
+        shieldCount = Math.min(2, shieldCount + 1);
+        burst(px, py, 0);
+        addFloat(px, py, '🛡️ 护盾 ×' + shieldCount, '#6ec4ff', 1.35);
+        UI.toast('🛡️ 获得护盾！可抵挡一次答错扣血（当前 ×' + shieldCount + '）');
+      }
     } else if (power === 'radar') {
-      radarT = RADAR_DUR;
+      radarT = radarT > 0 ? Math.min(16, radarT + RADAR_DUR) : RADAR_DUR;
       burst(px, py, 0);
-      addFloat(px, py, '📡 透视雷达 8s！', '#56d49b', 1.35);
-      UI.toast('📡 雷达启动！视野扩大，小地图透视全图宝藏 8 秒');
+      addFloat(px, py, '📡 透视雷达 ' + Math.ceil(radarT) + 's！', '#56d49b', 1.35);
+      UI.toast('📡 雷达启动！视野扩大，小地图透视全图宝藏');
     } else {
-      bootsT = BOOTS_DUR;
+      bootsT = bootsT > 0 ? Math.min(20, bootsT + BOOTS_DUR) : BOOTS_DUR;
       burst(px, py, 2);
-      addFloat(px, py, '⚡ 疾风靴 12s！', '#ffd95a', 1.35);
-      UI.toast('⚡ 疾风靴启动！移速提升 38%，持续 12 秒');
+      addFloat(px, py, '⚡ 疾风靴 ' + Math.ceil(bootsT) + 's！', '#ffd95a', 1.35);
+      UI.toast('⚡ 疾风靴启动！移速提升 38%');
     }
     advanceOnboard('powerup');
     refreshObjective();
@@ -711,13 +796,15 @@
 
   function collectPowerup(e) {
     if (!e || e.taken) return false;
+    if (isMp()) {
+      if (e._pwWait && T < e._pwWait) return false;
+      e._pwWait = T + 1.2;
+      Net.completeEntity({ entityId: e.id, kind: 'powerup', power: e.power });
+      return true;
+    }
     e.taken = true;
     applyPowerupEffect(e.power, e.x, e.y);
-    if (isMp()) {
-      Net.completeEntity({ entityId: e.id, kind: 'powerup', power: e.power });
-    } else {
-      writeSave();
-    }
+    writeSave();
     return true;
   }
 
@@ -753,20 +840,44 @@
     return (e.x !== ox || e.y !== oy);
   }
 
+  function relayMinion(e, st) {
+    if (!isMp() || !Net || typeof Net.sendMinionAlert !== 'function') return;
+    if (lastMinionRelay[e.id] === st) return;
+    lastMinionRelay[e.id] = st;
+    Net.sendMinionAlert(e.id, st, e.x, e.y);
+  }
+
   function updateMinions(dt) {
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (e.type !== 'minion' || e.beaten) continue;
+      if (e.dazzleT > 0) e.dazzleT = Math.max(0, e.dazzleT - dt);
       var inGrace = !!(leaveCool[e.id] && T < leaveCool[e.id]);
       var dx = player.x - e.x, dy = player.y - e.y;
       var d = Math.sqrt(dx * dx + dy * dy);
       var dot = d > 0.01 ? ((dx * (e.fx || 1) + dy * (e.fy || 0)) / d) : 1;
       var los = d <= 4.6 ? losClear(e.x, e.y, player.x, player.y) : false;
-      var inCone = !inGrace && d <= CONE_RANGE && dot >= CONE_COS && los;
+      if (flareT > 0 && e.dazzleT <= 0 && d <= 4.5 && (e.chasing || (e.alert || 0) >= 0.2)) {
+        if (e.spotted || e.chasing) relayMinion(e, 'lost');
+        e.dazzleT = 2.2;
+        e.alert = 0;
+        e.chasing = false;
+        e.spotted = false;
+        addFloat(e.x, e.y, '✨ 致盲！', '#fff6c8', 1.1);
+        sfx('dazzle');
+        burst(e.x, e.y, 2);
+      }
+      if (e.dazzleT > 0) {
+        e.alert = 0;
+        e.chasing = false;
+        e.spotted = false;
+      }
+      var inCone = e.dazzleT <= 0 && !inGrace && d <= CONE_RANGE && dot >= CONE_COS && los;
       var homeDist = Math.sqrt((e.x - e.homeX) * (e.x - e.homeX) + (e.y - e.homeY) * (e.y - e.homeY));
 
       if (inCone) {
         var fillRate = d < 1.85 ? 3.2 : 1.75;
+        if (dashT > 0) fillRate *= 0.3;
         e.alert = Math.min(1, (e.alert || 0) + dt * fillRate);
         if (e.alert >= 1 && !e.spotted) {
           e.spotted = true;
@@ -774,14 +885,18 @@
           sfx('alert');
           addShake(4);
           addFloat(e.x, e.y, '❗ 发现你了！', '#ff5263', 1.25);
+          relayMinion(e, 'spotted');
         }
-      } else {
+      } else if (e.dazzleT <= 0) {
         if (!inGrace && e.chasing && d < 4.2 && los && homeDist < 4.5) {
           e.alert = Math.max(0.65, (e.alert || 0) - dt * 0.25);
         } else {
           e.chasing = false;
           e.alert = Math.max(0, (e.alert || 0) - dt * (inGrace ? 1.6 : 0.65));
-          if (e.alert < 0.25) e.spotted = false;
+          if (e.alert < 0.25 && e.spotted) {
+            e.spotted = false;
+            relayMinion(e, 'lost');
+          }
         }
       }
 
@@ -825,7 +940,8 @@
     if (e.type === 'gem' || e.type === 'powerup') return 0.62;
     if (e.type === 'portal') return 0.85;
     if (e.type === 'exit') return 0.75;
-    if (e.type === 'gate' || e.type === 'minion') return 1.02;
+    if (e.type === 'minion') return isStealthAmbush(e) ? 1.25 : 1.02;
+    if (e.type === 'gate') return 1.02;
     return 1.2;
   }
   function canUse(e) {
@@ -869,7 +985,7 @@
     return 60;
   }
   var ENC = {
-    gem:    { icon: '💎', title: '单词宝石', need: 1, hearts: 0, tier: 'easy', kinds: ['en2zh', 'en2zh', 'zh2en', 'zh2en', 'pic', 'listen'], winText: '宝石到手！', reward: '' },
+    gem:    { icon: '💎', title: '单词宝石', need: 1, hearts: 0, tier: 'easy', kinds: ['en2zh', 'en2zh', 'zh2en', 'zh2en', 'pic', 'listen'], winText: '宝石到手！', reward: '', quickWin: true },
     chest:  { icon: '📦', title: '宝箱', need: 2, hearts: 3, tier: 'normal', kinds: ['spell', 'spell', 'en2zh', 'zh2en'], winText: '宝箱打开了！', reward: '获得 2 颗宝石和 1 张提示卡' },
     minion: { icon: '🕵️', title: '怪盗小兵', need: 3, hearts: 3, tier: 'hard', kinds: ['spell', 'en2zh', 'listen', 'zh2en', 'fill', 'pic'], winText: '小兵逃跑了！', reward: '路让开了，继续前进吧' },
     gate:   { icon: '🚪', title: '铁门', need: 3, hearts: 3, tier: 'normal', kinds: ['en2zh', 'zh2en', 'spell', 'listen', 'pic'], winText: '咔哒——门开了！', reward: '' },
@@ -893,7 +1009,9 @@
       reward = '偷袭得手，小兵落荒而逃！';
       addFloat(e.x, e.y, '🥷 偷袭成功！', '#5fd0c0', 1.35);
       burst(e.x, e.y, 0);
+      relayMinion(e, 'ambush');
     }
+    if (kind === 'chest' && e.golden) reward = '✨ 黄金宝箱！+3💎 +2💡';
     var coopBoss = !!(isMp() && kind === 'boss');
     var lk = lockKey(e);
     if (kind === 'boss') {
@@ -918,6 +1036,7 @@
       icon: icon, title: title, need: need, hearts: c.hearts, kinds: c.kinds, boss: c.boss,
       tier: tier,
       ambush: !!ambush,
+      quickWin: !!c.quickWin,
       bossPhase: bossPhaseInit,
       coopBoss: coopBoss,
       bossHp: coopBoss ? (mpBossInfo && mpBossInfo.bossHp != null ? mpBossInfo.bossHp : mpBossHp) : spBossHp,
@@ -928,6 +1047,7 @@
         if (kind === 'boss') inBossQuiz = false;
         if (state === 'quiz') state = 'play';
         setMusicMode(desiredMusicMode());
+        if (!r.win && (kind === 'minion' || kind === 'boss')) nudgeAway(e);
         if (isMp()) {
           if (kind === 'boss') {
             if (!e.beaten) Net.unlock(e.id);
@@ -937,6 +1057,7 @@
               if (r.left) UI.toast('暂时退后休整，随时回来再战怪盗！');
             }
           } else if (r.win) {
+            if (kind === 'minion' && ambush) grantAmbushBonus(e, true);
             Net.completeEntity({
               entityId: lk,
               kind: kind,
@@ -953,7 +1074,7 @@
           return;
         }
         if (r.win) {
-          win(e, kind);
+          win(e, kind, ambush);
         } else {
           if (kind === 'boss') { spBossHp = spBossMaxHp; spBossPhase = 1; }
           player.mood = 'sad';
@@ -1005,6 +1126,34 @@
     });
   }
 
+  function nudgeAway(e) {
+    if (!e || !player) return;
+    var dx = player.x - e.x, dy = player.y - e.y;
+    var len = Math.sqrt(dx * dx + dy * dy) || 1;
+    var nx = dx / len, ny = dy / len;
+    var tx = player.x + nx * 0.35, ty = player.y + ny * 0.35;
+    if (!hits(tx, ty)) { player.x = tx; player.y = ty; }
+    else if (!hits(player.x + nx * 0.35, player.y)) player.x += nx * 0.35;
+    else if (!hits(player.x, player.y + ny * 0.35)) player.y += ny * 0.35;
+  }
+  function grantAmbushBonus(e, mpLocalOnly) {
+    dashCd = 0;
+    flareCd = 0;
+    syncSkillsUI();
+    burst(e.x, e.y, 0);
+    addFloat(e.x, e.y, '🥷 完美偷袭！技能刷新！', '#5fd0c0', 1.4);
+    if (mpLocalOnly) return;
+    var stealth = !!(map && (map.mutator === 'stealth' || (map.mutatorMeta && map.mutatorMeta.ambushBonusGems)));
+    if (stealth) {
+      gems++;
+      myGems++;
+      addFloat(e.x, e.y - 0.35, '+1 💎', '#5fd0c0', 1.25);
+    } else {
+      hints++;
+      addFloat(e.x, e.y - 0.35, '+1 💡', '#ffe08a', 1.25);
+    }
+    refreshObjective();
+  }
   function openGate(gt) {
     gt.open = true;
     sfx('gate');
@@ -1014,9 +1163,10 @@
     UI.toast(gt.cfg.name + '打开了！');
     advanceOnboard('gate');
     rebuild();
+    if (fog && fog.invalidate) fog.invalidate();
     refreshObjective();
   }
-  function win(e, kind) {
+  function win(e, kind, wasAmbush) {
     player.mood = 'happy';
     moodT = 1.8;
     if (kind === 'gem') {
@@ -1025,14 +1175,23 @@
       addFloat(e.x, e.y, '💎 +1', '#5fd0c0', 1.15);
       UI.toast('💎 宝石 +1');
     } else if (kind === 'chest') {
-      e.opened = true; gems += 2; myGems += 2; hints++;
-      sfx('chest'); burst(e.x, e.y, 2);
-      addFloat(e.x, e.y, '💎 +2　💡 +1', '#ffd95a', 1.3);
-      UI.toast('💎 宝石 +2　💡 提示卡 +1');
+      e.opened = true;
+      if (e.golden) {
+        gems += 3; myGems += 3; hints += 2;
+        sfx('chest'); burst(e.x, e.y, 2);
+        addFloat(e.x, e.y, '✨ 黄金宝箱！+3💎 +2💡', '#ffd95a', 1.45);
+        UI.toast('✨ 黄金宝箱！+3💎 +2💡');
+      } else {
+        gems += 2; myGems += 2; hints++;
+        sfx('chest'); burst(e.x, e.y, 2);
+        addFloat(e.x, e.y, '💎 +2　💡 +1', '#ffd95a', 1.3);
+        UI.toast('💎 宝石 +2　💡 提示卡 +1');
+      }
     } else if (kind === 'minion') {
       e.beaten = true;
       sfx('gate'); burst(e.x, e.y, 3);
-      addFloat(e.x, e.y, '✨ 小兵逃跑了！', '#d4b8ff', 1.2);
+      if (wasAmbush) grantAmbushBonus(e, false);
+      else addFloat(e.x, e.y, '✨ 小兵逃跑了！', '#d4b8ff', 1.2);
     } else if (kind === 'gate') {
       openGate(e.gate);
     } else if (kind === 'boss') {
@@ -1067,9 +1226,15 @@
     if (t === 'gate') {
       var gt = e.gate, c = gt.cfg;
       if (c.need && gems < c.need) {
-        UI.toast('还差 ' + (c.need - gems) + ' 颗宝石才能打开' + c.name);
-        sfx('bad');
-        addShake(3);
+        path = null;
+        goal = null;
+        bumpT = 0;
+        if (!(gateNeedToastT > T)) {
+          gateNeedToastT = T + 1.4;
+          UI.toast('还差 ' + (c.need - gems) + ' 颗宝石才能打开' + c.name);
+          sfx('bad');
+          addShake(3);
+        }
         return;
       }
       if (!c.q) {
@@ -1108,14 +1273,25 @@
     }
     if (t === 'sign') {
       sfx('click');
-      var need = map.bossNeed || (map.gates['8'] && map.gates['8'].cfg.need) || 20;
-      UI.toast(e.ty < 15 ? '路牌：北边是 Boss 大门，需要 ' + need + ' 颗宝石' : '路牌：探索各房间搜集宝石，注意迷雾里的宝箱、道具和传送阵！');
+      if (e.text) {
+        UI.toast(e.text);
+      } else {
+        var need = map.bossNeed || (map.gates['8'] && map.gates['8'].cfg.need) || 20;
+        UI.toast(e.ty < 15 ? '路牌：北边是 Boss 大门，需要 ' + need + ' 颗宝石' : '路牌：探索各房间搜集宝石，注意迷雾里的宝箱、道具和传送阵！');
+      }
     }
   }
   function arrive() {
     var e = goal;
     goal = null;
-    if (e && canUse(e) && dist(e) < 1.55) trigger(e, false);
+    if (!e || !canUse(e)) return;
+    var d = dist(e);
+    if (e.type === 'minion') {
+      var amb = isStealthAmbush(e);
+      if (d < 0.66 || (e.chasing && d < 0.92) || (amb && d < 1.25)) trigger(e, false);
+      return;
+    }
+    if (d < 1.55) trigger(e, false);
   }
 
   /* ---------- 目标提示与 HUD ---------- */
@@ -1151,7 +1327,27 @@
     if (shieldCount > 0) list.push({ kind: 'shield', icon: '🛡️', text: '×' + shieldCount });
     if (radarT > 0) list.push({ kind: 'radar', icon: '📡', text: Math.ceil(radarT) + 's' });
     if (bootsT > 0) list.push({ kind: 'boots', icon: '⚡', text: Math.ceil(bootsT) + 's' });
+    if (moraleT > 0) list.push({ kind: 'morale', icon: '💖', text: '💖 鼓舞' });
     return list;
+  }
+  function mutatorHudText() {
+    if (!map || !map.mutator || map.mutator === 'standard') return '';
+    if (map.mutator === 'blitz') return '⚡ 极速夺宝';
+    return mutatorName(map.mutator) || '';
+  }
+  function movePayload(moving) {
+    return {
+      x: player.x, y: player.y, flip: player.flip, back: player.back,
+      moving: moving != null ? !!moving : !!player.moving,
+      walk: player.walk, mood: player.mood || '', zone: zoneNow,
+      buffs: {
+        shield: shieldCount,
+        fever: combo >= 3,
+        boots: bootsT > 0,
+        flare: flareT > 0,
+        dash: dashT > 0
+      }
+    };
   }
   function refreshObjective() {
     if (!map || !player) return;
@@ -1183,7 +1379,9 @@
       roomText: rText,
       combo: combo,
       fever: combo >= 3,
-      buffs: currentBuffs()
+      buffs: currentBuffs(),
+      mutatorText: mutatorHudText(),
+      pingMs: isMp() ? mpPingMs : null
     });
   }
 
@@ -1208,11 +1406,12 @@
           x: p.x, y: p.y, tx: p.x, ty: p.y,
           flip: !!p.flip, back: !!p.back, moving: !!p.moving, walk: p.walk || 0,
           mood: p.mood || '', zone: map.zoneOf[Math.floor(p.y) * map.w + Math.floor(p.x)], status: p.status || 'idle', statusText: p.statusText || '',
-          gems: p.gems || 0
+          gems: p.gems || 0, offline: !!p.offline, buffs: cur && cur.buffs ? cur.buffs : null
         };
       } else {
         cur.name = p.name; cur.skin = p.skin; cur.isHost = !!p.isHost;
         cur.gems = p.gems || 0; cur.status = p.status || cur.status; cur.statusText = p.statusText || '';
+        cur.offline = !!p.offline;
       }
     }
     Object.keys(peers).forEach(function (id) { if (!seen[id]) delete peers[id]; });
@@ -1266,7 +1465,86 @@
     if (w.explored && w.explored.length) fog.mergeExplored(w.explored);
     if (w.exitOpen) fog.revealAll();
     rebuild();
+    if (fog && fog.invalidate) fog.invalidate();
     refreshObjective();
+  }
+
+  function placeMinionOnPatrol(e, elapsed) {
+    var pts = e.patrol;
+    if (!pts || pts.length < 2 || !isFinite(elapsed) || elapsed <= 0) return;
+    var v = e.patrolSpeed || 0.95;
+    if (!(v > 0)) return;
+    var segs = [], L = 0, i, dx, dy, len;
+    for (i = 0; i < pts.length - 1; i++) {
+      dx = pts[i + 1].x - pts[i].x;
+      dy = pts[i + 1].y - pts[i].y;
+      len = Math.sqrt(dx * dx + dy * dy);
+      segs.push(len);
+      L += len;
+    }
+    if (L < 0.001) return;
+    var forwardT = L / v;
+    var cycle = forwardT * 2 + 0.8;
+    var phase = elapsed % cycle;
+    var goingForward, dist, pausing;
+    if (phase < forwardT) {
+      goingForward = true; dist = phase * v; pausing = false;
+    } else if (phase < forwardT + 0.4) {
+      goingForward = true; dist = L; pausing = true;
+    } else if (phase < forwardT * 2 + 0.4) {
+      goingForward = false; dist = L - (phase - forwardT - 0.4) * v; pausing = false;
+    } else {
+      goingForward = false; dist = 0; pausing = true;
+    }
+    if (dist < 0) dist = 0;
+    if (dist > L) dist = L;
+    var acc = 0, si = 0;
+    while (si < segs.length - 1 && acc + segs[si] < dist - 1e-4) { acc += segs[si]; si++; }
+    var segLen = segs[si] || 1;
+    var t = segLen > 0 ? (dist - acc) / segLen : 0;
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    var a = pts[si], b = pts[Math.min(pts.length - 1, si + 1)];
+    e.x = a.x + (b.x - a.x) * t;
+    e.y = a.y + (b.y - a.y) * t;
+    dx = b.x - a.x; dy = b.y - a.y;
+    var fl = Math.sqrt(dx * dx + dy * dy) || 1;
+    if (goingForward) {
+      e.fx = dx / fl; e.fy = dy / fl;
+      e.pIdx = Math.min(pts.length - 1, si + 1);
+      e.pDir = 1;
+    } else {
+      e.fx = -dx / fl; e.fy = -dy / fl;
+      e.pIdx = si;
+      e.pDir = -1;
+    }
+    if (pausing && dist >= L - 1e-3) {
+      e.x = pts[pts.length - 1].x;
+      e.y = pts[pts.length - 1].y;
+      e.pIdx = Math.max(0, pts.length - 2);
+      e.pDir = -1;
+      e.pauseT = Math.max(0, (forwardT + 0.4) - phase);
+    } else if (pausing) {
+      e.x = pts[0].x;
+      e.y = pts[0].y;
+      e.pIdx = Math.min(pts.length - 1, 1);
+      e.pDir = 1;
+      e.pauseT = Math.max(0, cycle - phase);
+    } else e.pauseT = 0;
+  }
+
+  function syncMinionPatrolClock(room) {
+    if (!room || !room.world || !Net || typeof Net.serverNow !== 'function') return;
+    var started = Number(room.world.startedAt);
+    if (!isFinite(started) || started <= 0) return;
+    var elapsed = (Net.serverNow() - started) / 1000;
+    if (!isFinite(elapsed) || elapsed <= 0.05) return;
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (e.type !== 'minion' || e.beaten) continue;
+      if (e.chasing || (e.alert || 0) >= 0.6) continue;
+      placeMinionOnPatrol(e, elapsed);
+    }
   }
 
   function restoreBooksIfNeeded() {
@@ -1291,7 +1569,8 @@
       var me = Net.self();
       var slot = me ? me.slot : 0;
       var sp = (map.spawns && map.spawns[slot]) || map.start;
-      if (me && me.x && me.y && room.world && room.world.explored && room.world.explored.length) {
+      var exploredLen = room.world && room.world.explored ? room.world.explored.length : 0;
+      if (me && me.hasMoved && exploredLen > 0 && isFinite(me.x) && isFinite(me.y)) {
         var ti = Math.floor(me.y) * map.w + Math.floor(me.x);
         if (ti >= 0 && ti < map.w * map.h && !map.solid[ti]) sp = { x: me.x, y: me.y };
       }
@@ -1301,6 +1580,7 @@
       peers = {};
       syncPeersFromRoom(room);
       applyRemoteWorld(room.world);
+      syncMinionPatrolClock(room);
       var p = WP(player.x, player.y);
       cam.x = p[0];
       cam.y = p[1] - 22;
@@ -1314,7 +1594,7 @@
       syncSkillsUI();
       startOnboardingIfNeeded();
       setMusicMode(desiredMusicMode());
-      Net.sendMove({ x: player.x, y: player.y, flip: false, back: false, moving: false, walk: 0, mood: '', zone: zoneNow }, true);
+      Net.sendMove(movePayload(false), true);
     });
   }
 
@@ -1324,7 +1604,33 @@
 
   function onNetMessage(msg) {
     if (!msg) return;
+    if (msg.type === '_reconnecting') {
+      var attempt = msg.attempt || 1, maxA = msg.maxAttempts || 1;
+      if (UI.reconnectBanner) UI.reconnectBanner('📡 网络波动，正在自动重连（' + attempt + '/' + maxA + '）…');
+      return;
+    }
+    if (msg.type === '_reconnected') {
+      if (UI.reconnectBanner) UI.reconnectBanner('');
+      UI.toast('✅ 已重新连接房间！');
+      var rr = msg.room || (Net && Net.room);
+      if (rr && mpActive && map) {
+        syncPeersFromRoom(rr);
+        if (rr.world) applyRemoteWorld(rr.world);
+        syncMinionPatrolClock(rr);
+      }
+      return;
+    }
+    if (msg.type === '_rtt') {
+      mpPingMs = (typeof msg.ms === 'number' && isFinite(msg.ms)) ? msg.ms : null;
+      return;
+    }
+    if (msg.type === 'kicked') {
+      pendingKickMsg = msg.message || '你已被房主请出房间';
+      if (UI.reconnectBanner) UI.reconnectBanner('');
+      return;
+    }
     if (msg.type === 'error') {
+      if (msg.code === 'not_enough_gems') gate8Sent = false;
       UI.mpBusy(false);
       UI.mpError(msg.message || '操作失败');
       UI.toast(msg.message || '联机提示');
@@ -1332,18 +1638,21 @@
     }
     if (msg.type === '_disconnected') {
       UI.mpBusy(false);
+      var kickNote = pendingKickMsg;
+      pendingKickMsg = '';
       var wasActive = mpActive;
       mpActive = false;
       inBossQuiz = false;
       peers = {}; peerList = []; entityLocks = {}; locking = false;
       restoreBooksIfNeeded();
-      if (wasActive || state === 'play' || state === 'quiz') {
+      if (UI.reconnectBanner) UI.reconnectBanner('');
+      if (wasActive || state === 'play' || state === 'quiz' || kickNote) {
         UI.forceCloseQuiz();
         if (UI.onboard) UI.onboard('');
         state = 'title';
         setMusicMode('title');
         UI.showTitle(getSaveSummary());
-        UI.toast('与联机服务器断开连接，已回到标题');
+        UI.toast(kickNote || '与联机服务器断开连接，已回到标题');
       } else {
         UI.mpError('联机连接已断开');
       }
@@ -1352,9 +1661,16 @@
     if (msg.type === 'room_joined') {
       UI.mpBusy(false);
       UI.mpError('');
+      if (UI.reconnectBanner) UI.reconnectBanner('');
       var r = msg.room;
       if (r.phase === 'playing') {
-        startMultiplayerMatch(r);
+        if (msg.reconnected && mpActive && map && player) {
+          syncPeersFromRoom(r);
+          applyRemoteWorld(r.world);
+          syncMinionPatrolClock(r);
+        } else {
+          startMultiplayerMatch(r);
+        }
       } else {
         mpActive = false;
         UI.showMpLobby(r, Net.selfId);
@@ -1379,6 +1695,9 @@
       } else if (mpActive) {
         syncPeersFromRoom(rm);
         refreshObjective();
+        if ((rm.phase === 'finished' || state === 'win') && UI.updateWinHost) {
+          UI.updateWinHost(!!(Net && Net.isHost()));
+        }
       }
       return;
     }
@@ -1394,6 +1713,36 @@
         pr.tx = msg.x; pr.ty = msg.y;
         pr.flip = !!msg.flip; pr.back = !!msg.back;
         pr.moving = !!msg.moving; pr.mood = msg.mood || ''; pr.zone = msg.zone;
+        if (msg.buffs) pr.buffs = msg.buffs;
+      }
+    } else if (msg.type === 'player_connection') {
+      var cid = msg.playerId;
+      if (peers[cid]) peers[cid].offline = !!msg.offline;
+      peerList.forEach(function (p) { if (p.id === cid) p.offline = !!msg.offline; });
+      UI.toast((msg.name || '队友') + (msg.offline ? ' 网络波动，等待重连…' : ' 已回到队伍！'));
+      UI.peers(peerList, Net.selfId, mpMode());
+    } else if (msg.type === 'peer_minion_alert') {
+      var alabel = msg.state === 'ambush'
+        ? ('🥷 ' + msg.name + ' 偷袭了小兵！')
+        : (msg.state === 'lost' ? ('👀 ' + msg.name + ' 甩掉了小兵') : ('❗ ' + msg.name + ' 被小兵发现了！'));
+      UI.toast(alabel, 1800);
+      if (isFinite(Number(msg.x)) && isFinite(Number(msg.y))) {
+        addBubble(null, 0, 0, alabel, 2.2);
+        var lastB = bubbles[bubbles.length - 1];
+        if (lastB) {
+          var bwp = WP(Number(msg.x), Number(msg.y));
+          lastB.x = bwp[0];
+          lastB.y = bwp[1] - 70;
+          lastB.pid = null;
+        }
+        pings.push({
+          id: msg.playerId, name: msg.name || '队友', skin: msg.skin || 'teal',
+          x: Number(msg.x), y: Number(msg.y), zone: -1,
+          icon: msg.state === 'ambush' ? '🥷' : '❗',
+          text: msg.state === 'ambush' ? '偷袭' : '发现',
+          t: 0, ttl: 2.6
+        });
+        if (pings.length > 8) pings.shift();
       }
     } else if (msg.type === 'fog_delta') {
       if (fog && msg.tiles) fog.mergeExplored(msg.tiles);
@@ -1434,6 +1783,11 @@
         if (msg.toId === Net.selfId && msg.toHints != null) hints = msg.toHints;
         refreshObjective();
       }
+      if (msg.morale && msg.toId === Net.selfId) {
+        moraleT = 3;
+        addFloat(player.x, player.y, '💖 收到队友鼓舞！移速提升！', '#f29bb5', 1.5);
+        burst(player.x, player.y, 1);
+      }
       var targetEnt = msg.toId === Net.selfId ? player : peers[msg.toId];
       if (targetEnt) {
         burst(targetEnt.x, targetEnt.y, 1);
@@ -1443,11 +1797,15 @@
         ? ('💖 ' + msg.fromName + ' 为 ' + msg.toName + ' 应援并赠送 1 张提示卡！')
         : ('💖 ' + msg.fromName + ' 为 ' + msg.toName + ' 加油鼓劲！'), 2400);
     } else if (msg.type === 'player_status') {
+      var stNow = msg.status || 'idle';
+      var stText = stNow === 'idle' ? '' : (msg.text || '');
       if (peers[msg.id]) {
-        peers[msg.id].status = msg.status || 'idle';
-        peers[msg.id].statusText = msg.text || '';
+        peers[msg.id].status = stNow;
+        peers[msg.id].statusText = stText;
       }
-      peerList.forEach(function (p) { if (p.id === msg.id) p.status = msg.status || 'idle'; });
+      peerList.forEach(function (p) {
+        if (p.id === msg.id) { p.status = stNow; p.statusText = stText; }
+      });
       UI.peers(peerList, Net.selfId, mpMode());
     } else if (msg.type === 'entity_lock') {
       entityLocks[msg.entityId] = { playerId: msg.playerId, name: msg.name, kind: msg.kind };
@@ -1477,6 +1835,7 @@
         : ('⚡ ' + msg.byName + ' 命中怪盗！剩余 ' + msg.bossHp + '/' + msg.bossMaxHp);
       UI.syncBossHp(msg.bossHp, msg.bossMaxHp, note, !!msg.defeated, mpBossPhase);
       if (msg.phaseChanged) {
+        microHitstop();
         addShake(10);
         sfx('bossPhase');
         if (UI.flashBossPhase) UI.flashBossPhase(mpBossPhase, '💢 怪盗狂暴进入二阶段！连击暴击一举拿下他！');
@@ -1517,8 +1876,13 @@
         if (ent) burst(ent.x, ent.y, 2);
         if (isMe) {
           player.mood = 'happy'; moodT = 1.8; sfx('chest');
-          if (ent) addFloat(ent.x, ent.y, '💎 +2　💡 +1', '#ffd95a', 1.25);
-          UI.toast('💎 宝石 +2　💡 提示卡 +1');
+          if (ent && ent.golden) {
+            if (ent) addFloat(ent.x, ent.y, '✨ 黄金宝箱！+3💎 +2💡', '#ffd95a', 1.45);
+            UI.toast('✨ 黄金宝箱！+3💎 +2💡');
+          } else {
+            if (ent) addFloat(ent.x, ent.y, '💎 +2　💡 +1', '#ffd95a', 1.25);
+            UI.toast('💎 宝石 +2　💡 提示卡 +1');
+          }
         } else UI.toast('📦 ' + msg.byName + ' 打开了宝箱！', 1700);
       } else if (msg.kind === 'minion') {
         if (ent) burst(ent.x, ent.y, 3);
@@ -1537,7 +1901,9 @@
         if (isMe) UI.toast('病人：Thank you! 提示卡 +1 💡');
         else UI.toast('💡 ' + msg.byName + ' 获得了 1 张提示卡！', 1600);
       } else if (msg.kind === 'powerup') {
-        if (ent && !isMe) {
+        if (isMe) {
+          applyPowerupEffect(msg.power || (ent && ent.power) || 'shield', ent ? ent.x : player.x, ent ? ent.y : player.y);
+        } else if (ent) {
           burst(ent.x, ent.y, 2);
           var pLabel = msg.power === 'shield' ? '🛡️ 护盾' : (msg.power === 'radar' ? '📡 雷达' : '⚡ 疾风靴');
           UI.toast('✨ ' + msg.byName + ' 拾取了 ' + pLabel + '！', 1700);
@@ -1598,7 +1964,8 @@
         grade: evalRes.grade,
         gradeTitle: evalRes.gradeTitle,
         newMedals: evalRes.newMedals || [],
-        maxCombo: myMaxCombo
+        maxCombo: myMaxCombo,
+        awards: msg.awards || []
       });
     }
   }
@@ -1639,9 +2006,13 @@
 
   function currentSpeed() {
     var sp = 3.9;
+    var meta = map && map.mutatorMeta;
+    if (meta && typeof meta.speedScale === 'number' && isFinite(meta.speedScale)) sp *= meta.speedScale;
     if (dashT > 0) sp *= 1.55;
     if (bootsT > 0) sp *= 1.38;
     if (combo >= 3) sp *= 1.12;
+    if (moraleT > 0) sp *= 1.15;
+    if (sp > 7.4) sp = 7.4;
     return sp;
   }
 
@@ -1680,13 +2051,33 @@
 
     /* 技能与增益计时 */
     if (dashT > 0) dashT = Math.max(0, dashT - dt);
+    var dashCdWas = dashCd, flareCdWas = flareCd;
     if (dashCd > 0) dashCd = Math.max(0, dashCd - dt);
     if (flareT > 0) flareT = Math.max(0, flareT - dt);
     if (flareCd > 0) flareCd = Math.max(0, flareCd - dt);
+    if (dashCdWas > 0 && dashCd <= 0) sfx('ready');
+    if (flareCdWas > 0 && flareCd <= 0) sfx('ready');
     if (radarT > 0) radarT = Math.max(0, radarT - dt);
     if (bootsT > 0) bootsT = Math.max(0, bootsT - dt);
+    if (moraleT > 0) moraleT = Math.max(0, moraleT - dt);
     if (portalCool > 0) portalCool = Math.max(0, portalCool - dt);
     if (camGlideT > 0) camGlideT = Math.max(0, camGlideT - dt);
+    if (gate8Sent && gate8SentAt && T >= gate8SentAt) gate8Sent = false;
+
+    if (goal && goal.type === 'minion') {
+      if (goal.beaten || !canUse(goal)) {
+        path = null;
+        goal = null;
+      } else {
+        minionRepathT -= dt;
+        var aimDrift = (goal._aimX == null) ? 0 : (Math.abs(goal.x - goal._aimX) + Math.abs(goal.y - goal._aimY));
+        if (minionRepathT <= 0 && aimDrift > 0.4) {
+          minionRepathT = 0.35;
+          goToEnt(goal, true);
+          if (state !== 'play') return;
+        }
+      }
+    }
 
     if (portalRestPos) {
       var pdx0 = player.x - portalRestPos.x, pdy0 = player.y - portalRestPos.y;
@@ -1748,6 +2139,7 @@
 
       moved = player.x !== ox || player.y !== oy;
       blocked = !moved;
+      if (moved) { player.vx = vx; player.vy = vy; }
       var sxs = vx - vy;
       if (sxs > 0.18) player.flip = false; else if (sxs < -0.18) player.flip = true;
       player.back = (vx + vy) < -0.18;
@@ -1770,16 +2162,14 @@
       }
     }
     player.moving = moved;
+    if (!moved) { player.vx = 0; player.vy = 0; }
     if (path && blocked) {
       stuckT += dt;
       if (stuckT > 0.8) { path = null; goal = null; stuckT = 0; }
     } else stuckT = 0;
 
     if (isMp() && (moved || wasMoving)) {
-      Net.sendMove({
-        x: player.x, y: player.y, flip: player.flip, back: player.back,
-        moving: player.moving, walk: player.walk, mood: player.mood, zone: zoneNow
-      }, !moved && wasMoving);
+      Net.sendMove(movePayload(player.moving), !moved && wasMoving);
     }
 
     /* 更新动态巡逻小兵 */
@@ -1804,7 +2194,11 @@
     if (!near || !blocked || push <= 0.5) bumpT = 0;
     if (near) {
       var t = near.type;
-      if (t === 'gem' || t === 'minion' || t === 'boss' || t === 'exit') { trigger(near, true); if (state !== 'play') return; }
+      if (t === 'gem' || t === 'boss' || t === 'exit') { trigger(near, true); if (state !== 'play') return; }
+      else if (t === 'minion') {
+        var md = dist(near);
+        if (md < 0.66 || (near.chasing && md < 0.92)) { trigger(near, true); if (state !== 'play') return; }
+      }
       else if (goal === near) { goal = null; path = null; trigger(near, false); if (state !== 'play') return; }
       else if (blocked && push > 0.5) {
         bumpT += dt;
@@ -1820,6 +2214,7 @@
         if (isMp()) {
           if (!gate8Sent) {
             gate8Sent = true;
+            gate8SentAt = T + 2;
             Net.completeEntity({ entityId: '8', kind: 'gate', gateId: '8', gateNeed: g8.cfg.need });
           }
         } else {
@@ -1921,7 +2316,8 @@
       for (i = 0; i < ents.length; i++) {
         var e = ents[i];
         if (e.type !== 'minion' || e.beaten) continue;
-        if (!fog.explored[entTileIdx(e)]) continue;
+        var flareSee = flareT > 0 && dist(e) <= 9.5;
+        if (!fog.explored[entTileIdx(e)] && !flareSee) continue;
         var p = WP(e.x, e.y);
         if (p[0] < vx0 - 240 || p[0] > vx1 + 240 || p[1] < vy0 - 180 || p[1] > vy1 + 180) continue;
         var p2 = WP(e.x + (e.fx || 1) * CONE_RANGE, e.y + (e.fy || 0) * CONE_RANGE);
@@ -1974,7 +2370,7 @@
                (x < W - 1 && map.tiles[i + 1] === 2 && fog.explored[i + 1] ? 2 : 0) |
                (y < map.h - 1 && map.tiles[i + W] === 2 && fog.explored[i + W] ? 4 : 0) |
                (y > 0 && map.tiles[i - W] === 2 && fog.explored[i - W] ? 8 : 0);
-    var spr = A.wallSprite(map.wallStyle[i] || 'corridor', mask, S.hash2(x, y, 7) < 0.5 ? 0 : 1);
+    var spr = A.wallSprite(map.wallStyle[i] || 'corridor', mask, S.hash2(x, y, 7) < 0.5 ? 0 : 1, map.levelTheme);
     S.drawSprite(g, spr, o.p + TW / 2, o.py + TH / 2, fog.alpha(i) * fadeFor(x, y, ptx, pty));
   }
   function drawEnt(e, px, py, ptx, pty) {
@@ -2009,9 +2405,13 @@
         S.drawSprite(g, A.portalSprite(e.pairId, (Math.floor(T * 6) + e.tx) % 3), px, py, al);
       }
     } else if (t === 'chest') {
-      S.drawSprite(g, A.chestSprite(e.opened), px, py, al * f);
+      S.drawSprite(g, A.chestSprite(e.opened, !!e.golden), px, py, al * f);
     } else if (t === 'gate') {
-      S.drawSprite(g, A.gateSprite(e.dir, e.gate.open), px, py, al);
+      var gv = 'normal';
+      if (e.gate && e.gate.id === '8') gv = 'boss';
+      else if (e.gate && e.gate.id === '7') gv = 'garden';
+      else if (e.gate && e.gate.id === '9') gv = 'secret';
+      S.drawSprite(g, A.gateSprite(e.dir, e.gate.open, gv), px, py, al);
     } else if (t === 'exit') {
       S.drawSprite(g, A.exitSprite(e.open), px, py, al);
     } else if (t === 'lamp' || t === 'sign') {
@@ -2083,6 +2483,8 @@
     if (isMp() && player.name) drawNameTag(px, py - 58, player.name, player.skin, '');
   }
   function drawPeer(p, px, py) {
+    var bf = p.buffs || {};
+    if (bf.fever && A.drawAura) A.drawAura(g, px, py, 'fever', T);
     var sk = Net ? Net.skinOf(p.skin) : { body: '#6fd4c4', scarf: '#f2b84b', pack: '#588c82', foot: '#4aa89a' };
     A.drawEgg(g, px, py - (p.moving ? Math.abs(Math.sin(p.walk)) * 2.5 : 0), {
       scale: 1, seed: 19 + (p.id.charCodeAt(2) || 1), boil: Math.floor(T * 5.5), hat: 'detective',
@@ -2090,7 +2492,13 @@
       flip: p.flip, facing: p.back ? 'back' : 'front', walk: p.moving ? p.walk : 0,
       blink: ((T + 1.3) % 3.3) < 0.12, mood: p.mood
     });
-    drawNameTag(px, py - 58, p.name, p.skin, p.statusText || (p.status === 'boss' ? '🎩' : (p.status === 'quiz' ? '💭' : '')));
+    if (bf.shield && A.drawAura) A.drawAura(g, px, py, 'shield', T);
+    if (bf.boots && p.moving) {
+      p._bootN = (p._bootN || 0) + 1;
+      if (p._bootN % 4 === 0) spawnTrail(p.x, p.y, true);
+    }
+    var tag = p.offline ? '离线' : (p.statusText || (p.status === 'boss' ? '🎩' : (p.status === 'quiz' ? '💭' : '')));
+    drawNameTag(px, py - 58, p.name, p.skin, tag);
   }
   function drawSprites(vx0, vy0, vx1, vy1) {
     var W = map.w, H = map.h, list = drawList, i, x, y, idx;
@@ -2237,9 +2645,68 @@
       g.restore();
     }
   }
+  function drawStealthArc(e, mq) {
+    var ahead = WP(e.x + (e.fx || 1), e.y + (e.fy || 0));
+    var ang = Math.atan2(ahead[1] - mq[1], ahead[0] - mq[0]) + Math.PI;
+    g.save();
+    g.strokeStyle = '#5fd0c0';
+    g.lineWidth = 2.2;
+    g.setLineDash([4, 3]);
+    g.lineDashOffset = -T * 18;
+    g.globalAlpha = 0.9;
+    g.beginPath();
+    g.arc(mq[0], mq[1] - 8, 22, ang - 0.95, ang + 0.95);
+    g.stroke();
+    g.restore();
+  }
+  function drawGate8Badge() {
+    var g8 = map && map.gates && map.gates['8'];
+    if (!g8 || g8.open || !fog) return;
+    var idx = Math.floor(g8.y) * map.w + Math.floor(g8.x);
+    if (idx < 0 || idx >= fog.explored.length || !fog.explored[idx]) return;
+    var need = (g8.cfg && g8.cfg.need) || map.bossNeed || 20;
+    var ready = gems >= need;
+    var q = WP(g8.x, g8.y);
+    var text = ready ? '🔓 走近开启!' : ('💎 ' + gems + '/' + need);
+    g.save();
+    g.font = 'bold 13px ' + EG.FONT;
+    var w = Math.min(168, g.measureText(text).width + 16);
+    var x0 = q[0] - w / 2, y0 = q[1] - 92;
+    g.fillStyle = ready ? 'rgba(214,242,154,0.94)' : 'rgba(251,245,230,0.92)';
+    g.strokeStyle = ready ? '#3d7a32' : '#2b2238';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x0, y0, w, 22, 8);
+    else g.rect(x0, y0, w, 22);
+    g.fill();
+    g.stroke();
+    S.text(g, text, q[0], y0 + 12, { size: 13, color: ready ? '#2f6a28' : EG.INK });
+    g.restore();
+  }
+  function drawPortalRings() {
+    if (portalCool <= 0) return;
+    var frac = Math.max(0, Math.min(1, portalCool / 2.4));
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (e.type !== 'portal') continue;
+      if (dist(e) > 7) continue;
+      if (!fog.explored[entTileIdx(e)]) continue;
+      var q = WP(e.x, e.y);
+      g.save();
+      g.strokeStyle = e.pairId === 'B' ? 'rgba(168,141,232,0.85)' : 'rgba(95,208,192,0.85)';
+      g.lineWidth = 2.4;
+      g.globalAlpha = 0.35 + 0.45 * frac;
+      g.beginPath();
+      g.arc(q[0], q[1] - 16, 26, -1.5708, -1.5708 + 6.2832 * (1 - frac));
+      g.stroke();
+      g.restore();
+    }
+  }
   function drawWorldUI() {
     var i;
     drawTreasureGlints();
+    drawGate8Badge();
+    drawPortalRings();
     for (i = 0; i < sparks.length; i++) {
       var s = sparks[i];
       g.globalAlpha = Math.max(0, s.life / s.max);
@@ -2258,8 +2725,9 @@
         S.text(g, '!', mq[0], mq[1] - 66 + Math.sin(T * 14) * 2, { size: 22, color: '#ff4757', stroke: '#fbf5e6', strokeWidth: 5 });
       } else if ((em.alert || 0) >= 0.25) {
         S.text(g, '?', mq[0], mq[1] - 64, { size: 18, color: '#ffb142', stroke: '#2b2238', strokeWidth: 4 });
-      } else if (state === 'play' && dist(em) < 2.2 && isStealthAmbush(em)) {
-        bubble(g, mq[0], mq[1] - 64 + Math.sin(T * 5) * 2, '🥷 绕背偷袭！', 0.92);
+      } else if (state === 'play' && dist(em) < 2.4 && isStealthAmbush(em)) {
+        drawStealthArc(em, mq);
+        if (dist(em) < 2.2) bubble(g, mq[0], mq[1] - 64 + Math.sin(T * 5) * 2, '🥷 绕背偷袭！', 0.92);
       }
     }
 
@@ -2429,7 +2897,7 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     collectLights(vx0, vy0, vx1, vy1, shx, shy);
     var amb = heavyNow() ? (map.mutator === 'stealth' ? '#7a76b4' : '#8d8ac6') : '#a9a6dc';
-    light.draw(g, vw, vh, lights, amb);
+    light.draw(g, vw, vh, cam, zoom, lights, amb, renderDt);
     g.setTransform(k, 0, 0, k, ox, oy);
     puffs.draw(g, heavyNow());
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2447,6 +2915,13 @@
     drawArrow();
     drawPingArrows();
     drawJoystick();
+    if (flashT > 0) {
+      g.save();
+      g.globalAlpha = Math.min(0.42, (flashT / 0.06) * 0.42);
+      g.fillStyle = '#fff6d8';
+      g.fillRect(0, 0, vw, vh);
+      g.restore();
+    }
   }
   function drawMini() {
     var c = mg, W = 420, H = 216, k = 5.4;
@@ -2487,12 +2962,47 @@
         }
       }
       else if (e.type === 'portal') { col = e.pairId === 'B' ? '#a88de8' : '#5fd0c0'; rad = 4.2; }
-      else if (e.type === 'gate') { if (!e.gate.open) col = '#e8705a'; }
+      else if (e.type === 'gate') {
+        if (!e.gate.open) {
+          if (e.gate.id === '8') col = 'gate8';
+          else col = '#e8705a';
+        }
+      }
       else if (e.type === 'minion') { if (!e.beaten) col = e.chasing ? '#ff4757' : '#6a4fa0'; }
       else if (e.type === 'boss') { if (!e.beaten) { col = '#2b2238'; rad = 4.6; } }
-      else if (e.type === 'exit') col = e.open ? '#5fa53a' : '#8f8a9c';
+      else if (e.type === 'exit') col = e.open ? 'exitOpen' : '#8f8a9c';
       if (!col) return;
       var mx = ox + (e.x - e.y) * k, my = oy + (e.x + e.y) * k / 2;
+      if (col === 'gate8') {
+        var need8 = (e.gate.cfg && e.gate.cfg.need) || 20;
+        c.fillStyle = gems >= need8 ? '#b6f27a' : '#ffd95a';
+        c.strokeStyle = '#2b2238';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(mx, my - 5.2);
+        c.lineTo(mx + 4.4, my);
+        c.lineTo(mx, my + 5.2);
+        c.lineTo(mx - 4.4, my);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        return;
+      }
+      if (col === 'exitOpen') {
+        var pulse = 4.2 + 2.4 * (0.5 + 0.5 * Math.sin(T * 6));
+        c.strokeStyle = '#5fa53a';
+        c.globalAlpha = 0.85;
+        c.lineWidth = 1.6;
+        c.beginPath();
+        c.arc(mx, my, pulse, 0, 6.2832);
+        c.stroke();
+        c.globalAlpha = 1;
+        c.fillStyle = '#5fa53a';
+        c.beginPath();
+        c.arc(mx, my, 3.2, 0, 6.2832);
+        c.fill();
+        return;
+      }
       if (e.type === 'portal') {
         c.strokeStyle = col;
         c.lineWidth = 2;
@@ -2631,6 +3141,8 @@
       if ((name === 'ok' || name === 'hit' || name === 'bad') && (performance.now() - lastAnswerSfxMs) < 90) {
         return;
       }
+      /* 宝石/门/宝箱走各自音效；只有 Boss 通关与逃脱才播大胜利音 */
+      if (name === 'win' && !inBossQuiz && state !== 'win') return;
       sfx(name, opts);
     },
     musicOn: function () { return cfg.music; },
@@ -2662,11 +3174,15 @@
     },
     hasShield: function () { return shieldCount > 0; },
     combo: function () { return combo; },
-    onAnswer: function (ok, qcfg, elapsedMs) {
+    onAnswer: function (ok, qcfg, elapsedMs, limitMs) {
+      if (qcfg && qcfg.practice) {
+        sfx(ok ? 'ok' : 'bad');
+        return { ok: !!ok, practice: true };
+      }
       audioUnlock();
       var isBoss = !!(qcfg && qcfg.boss);
       var res = (Q && typeof Q.scoreAnswer === 'function')
-        ? Q.scoreAnswer(ok, elapsedMs, combo, isBoss)
+        ? Q.scoreAnswer(ok, elapsedMs, combo, isBoss, limitMs)
         : {
             ok: !!ok,
             combo: ok ? combo + 1 : 0,
@@ -2688,6 +3204,7 @@
           sfx(res.crit ? 'crit' : 'ok', { combo: res.combo });
           addShake(res.crit ? 8 : 4);
           var be0 = bossEnt();
+          if (res.crit) microHitstop();
           if (be0) {
             burst(be0.x, be0.y, res.crit ? 2 : 1);
             if (res.crit) addFloat(be0.x, be0.y, '⚡ 暴击 ×2！', '#ffd95a', 1.35);
@@ -2704,6 +3221,7 @@
             spBossHp = Math.max(0, spBossHp - dmg);
             if (spBossPhase < 2 && spBossHp > 0 && spBossHp <= Math.ceil(spBossMaxHp / 2)) {
               spBossPhase = 2;
+              microHitstop();
               addShake(10);
               sfx('bossPhase');
               if (UI.flashBossPhase) {
@@ -2721,9 +3239,12 @@
             addFloat(player.x, player.y, '🔥 灵感连击！', '#ffd95a', 1.3);
           }
         }
+        if (res.speedBonus) {
+          dashCd = Math.max(0, dashCd - 1.5);
+          flareCd = Math.max(0, flareCd - 1.5);
+        }
       } else {
         runWrong++;
-        combo = 0;
         if (shieldCount > 0 && qcfg && qcfg.hearts > 0) {
           shieldCount--;
           shieldSaved = true;
@@ -2731,16 +3252,11 @@
           addShake(6);
           addFloat(player.x, player.y, '🛡️ 护盾抵挡！', '#6ec4ff', 1.35);
         } else {
+          combo = 0;
           sfx('bad');
           addShake(5);
           if (!isMp() && isBoss && qcfg && qcfg.hearts > 0) {
             spQuizHearts = Math.max(0, spQuizHearts - 1);
-            if (spQuizHearts === 0) {
-              /* 玩家血量耗尽弹出失败页；若直接点「再挑战」，同步重置 Boss 阶段与血量 */
-              spBossHp = spBossMaxHp;
-              spBossPhase = 1;
-              spQuizHearts = qcfg.hearts;
-            }
           }
         }
       }
@@ -2749,15 +3265,35 @@
         Net.sendAnswerStat(ok, res.combo);
       }
       refreshObjective();
+      var outCombo = shieldSaved ? combo : res.combo;
       return {
-        combo: res.combo,
-        fever: !!res.fever,
+        combo: outCombo,
+        fever: shieldSaved ? (combo >= 3) : !!res.fever,
         speedBonus: !!res.speedBonus,
         crit: !!res.crit,
         damage: res.damage || 0,
         bonusLabel: res.bonusLabel || '',
         shieldSaved: shieldSaved
       };
+    },
+    onBossRetry: function (bcfg) {
+      spBossHp = spBossMaxHp;
+      spBossPhase = 1;
+      spQuizHearts = (bcfg && bcfg.hearts) || 3;
+    },
+    dismissOnboard: function () { markOnboardDone(); },
+    mpKick: function (targetId) {
+      if (Net && Net.isHost && Net.isHost() && Net.kickPlayer) Net.kickPlayer(targetId);
+    },
+    mpTransferHost: function (targetId) {
+      if (Net && Net.isHost && Net.isHost() && Net.transferHost) Net.transferHost(targetId);
+    },
+    mpRematch: function () {
+      if (!Net || !Net.isHost || !Net.isHost() || !map || !Net.rematch) return;
+      Net.rematch({ bossNeed: map.bossNeed, spawns: map.spawns });
+    },
+    mpToggleLock: function (locked) {
+      if (Net && Net.isHost && Net.isHost()) Net.updateRoom({ locked: !!locked });
     },
     useDash: useDash,
     useFlare: useFlare,
@@ -2837,7 +3373,13 @@
       UI.sound(cfg.sound);
     },
     toggleSound: function () { api.setSound(!cfg.sound); sfx('click'); },
-    cfgChanged: function () { saveCfg(); objT = 0; },
+    cfgChanged: function () {
+      saveCfg();
+      objT = 0;
+      if (Net && Net.inRoom && Net.inRoom() && Net.isHost && Net.isHost() && Net.room && Net.room.config && Net.room.config.sharedBooks && Net.room.phase === 'lobby') {
+        Net.updateRoom({ books: Q.books.slice() });
+      }
+    },
     act: function () { audioUnlock(); trigger(nearest(), false); },
     sendEmote: function (icon, text) {
       if (!isMp()) return;
@@ -2934,8 +3476,8 @@
     mpReturnLobby: function () {
       if (Net && Net.isHost()) Net.returnLobby();
     },
-    practice: function (words) {
-      if (!words.length) { UI.toast('没有错题，太棒了！'); return; }
+    practice: function (words, fromWin) {
+      if (!words || !words.length) { UI.toast('没有错题，太棒了！'); return; }
       var from = state;
       state = 'quiz';
       keys = {};
@@ -2943,8 +3485,14 @@
       UI.encounter({
         icon: '📝', title: '错题特训', need: Math.min(5, words.length), hearts: 0, words: words,
         tier: 'normal',
+        practice: true,
         kinds: ['en2zh', 'zh2en', 'spell', 'pic', 'listen'], winText: '特训完成！', reward: '错题又练了一遍，记得更牢了',
         onEnd: function (r) {
+          if (fromWin) {
+            state = 'win';
+            if (UI.reopenWin) UI.reopenWin();
+            return;
+          }
           if (from === 'play') { state = 'play'; UI.toast(r.win ? '答对 ' + r.right + ' 题，答错 ' + r.wrong + ' 题' : '下次再来'); }
           else api.toTitle();
         }
@@ -2957,8 +3505,16 @@
     var dt = Math.min(0.1, Math.max(0, (ts - lastT) / 1000));
     lastT = ts;
     T += dt;
+    renderDt = dt;
+    if (flashT > 0) flashT = Math.max(0, flashT - dt);
+    if (miniPingCd > 0) miniPingCd = Math.max(0, miniPingCd - dt);
+    var simDt = dt;
+    if (hitstopT > 0) {
+      hitstopT = Math.max(0, hitstopT - dt);
+      simDt = 0;
+    }
     var f0 = performance.now();
-    if (state === 'play') update(dt);
+    if (state === 'play') update(simDt);
     if (isMp() && (state === 'play' || state === 'quiz' || state === 'modal')) updatePeers(dt);
     if (shakeMag > 0.05) shakeMag *= Math.exp(-dt * 11);
     else shakeMag = 0;
@@ -2966,12 +3522,23 @@
     setMusicMode(desiredMusicMode());
 
     var p = WP(player.x, player.y);
+    var lookTx = 0, lookTy = 0;
+    if (player && (player.vx || player.vy)) {
+      var ahead = WP(player.x + player.vx * 0.45, player.y + player.vy * 0.45);
+      lookTx = ahead[0] - p[0];
+      lookTy = ahead[1] - p[1];
+      var lookLen = Math.sqrt(lookTx * lookTx + lookTy * lookTy) || 1;
+      if (lookLen > 16) { lookTx *= 16 / lookLen; lookTy *= 16 / lookLen; }
+    }
+    var lookK = Math.min(1, dt * 4.5);
+    camLookX += (lookTx - camLookX) * lookK;
+    camLookY += (lookTy - camLookY) * lookK;
     var camRate = camGlideT > 0 ? 4.5 : 7;
     var k = Math.min(1, dt * camRate);
     var sway = state === 'title' ? Math.sin(T * 0.25) * 70 : 0;
     if (!camLock) {
-      cam.x += (p[0] + sway - cam.x) * k;
-      cam.y += (p[1] - 22 - cam.y) * k;
+      cam.x += (p[0] + sway + camLookX - cam.x) * k;
+      cam.y += (p[1] - 22 + camLookY - cam.y) * k;
     }
 
     var visionBoost = (flareT > 0 ? 2.8 : 0) + (radarT > 0 ? 3.5 : 0) + (combo >= 3 ? 1.2 : 0);
@@ -3092,8 +3659,9 @@
       var x = e.clientX - r.left, y = e.clientY - r.top;
       var ddx = x - joy.sx, ddy = y - joy.sy;
       var distPx = Math.sqrt(ddx * ddx + ddy * ddy);
-      var canStick = joy.isTouch || joy.sx <= vw * 0.55;
-      if (!joy.active && distPx > 16 && canStick) {
+      var stickSlop = joy.isTouch ? 16 : 22;
+      var canStick = !!joy.isTouch;
+      if (!joy.active && distPx > stickSlop && canStick) {
         joy.active = true;
         path = null;
         goal = null;
@@ -3118,7 +3686,8 @@
       var ddx = x - joy.sx, ddy = y - joy.sy;
       var distPx = Math.sqrt(ddx * ddx + ddy * ddy);
       clearJoy();
-      if (!wasActive && distPx <= 16 && state === 'play' && !UI.busy()) {
+      var clickSlop = (e.pointerType === 'touch') ? 16 : 22;
+      if (!wasActive && distPx <= clickSlop && state === 'play' && !UI.busy()) {
         click(x, y);
       }
     }
@@ -3127,6 +3696,23 @@
       if (joy.down && e.pointerId === joy.pid) clearJoy();
     });
 
+    if (mini) {
+      mini.addEventListener('click', function (ev) {
+        if (!isMp() || state !== 'play' || !map || miniPingCd > 0) return;
+        var rect = mini.getBoundingClientRect();
+        var sx = (ev.clientX - rect.left) * (mini.width / Math.max(1, rect.width));
+        var sy = (ev.clientY - rect.top) * (mini.height / Math.max(1, rect.height));
+        var W = 420, k = 5.4;
+        var ox = W / 2 - (map.w - map.h) * k / 2, oy = 12;
+        var u = (sx - ox) / k;
+        var v = (sy - oy) * 2 / k;
+        var tx = (u + v) / 2, ty = (v - u) / 2;
+        if (tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return;
+        miniPingCd = 1.5;
+        var zi = map.zoneOf[Math.floor(ty) * map.w + Math.floor(tx)];
+        Net.sendPing(tx + 0.5, ty + 0.5, zi, '📍', '小地图标记');
+      });
+    }
     window.addEventListener('beforeunload', writeSave);
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
@@ -3141,6 +3727,7 @@
     mini = document.getElementById('minimap');
     mg = mini.getContext('2d');
     loadCfg();
+    touch = !!((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints > 0));
     audioSyncPrefs();
     Q.init();
     light = new EG.Light();
@@ -3148,6 +3735,7 @@
     paperPat = g.createPattern(S.paperTexture(256, 9, null), 'repeat');
     if (Net) Net.on(onNetMessage);
     UI.init(api);
+    if (touch && UI.touch) UI.touch(true);
     UI.sound(cfg.sound);
     if (UI.music) UI.music(cfg.music);
     resize();
@@ -3171,10 +3759,10 @@
   EG.debug = {
     tp: function (x, y) {
       player.x = x; player.y = y; path = null; goal = null;
-      if (isMp()) Net.sendMove({ x: x, y: y, flip: player.flip, back: player.back, moving: false, walk: player.walk, mood: player.mood, zone: zoneNow }, true);
+      if (isMp()) Net.sendMove(movePayload(false), true);
     },
     gems: function (n) { gems = n; refreshObjective(); },
-    openAll: function () { for (var id in map.gates) map.gates[id].open = true; rebuild(); },
+    openAll: function () { for (var id in map.gates) map.gates[id].open = true; rebuild(); if (fog && fog.invalidate) fog.invalidate(); },
     reveal: function () { fog.revealAll(); },
     fog: function () { var n = 0; for (var i = 0; i < fog.explored.length; i++) if (fog.explored[i]) n++; return { clearAll: fog.clearAll, explored: n, total: fog.explored.length, boost: fog.getRadiusBoost ? fog.getRadiusBoost() : 0 }; },
     tile: function (tx, ty) { var i = ty * map.w + tx; return { solid: map.solid[i], dyn: dyn[i], explored: fog.explored[i], vis: fog.vis[i] }; },

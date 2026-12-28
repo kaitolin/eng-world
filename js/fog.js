@@ -78,6 +78,8 @@
     this._boostTarget = 0;
     this._boostCur = 0;
     this._inUpdate = false;
+    this._sightVer = 1;
+    this._lookKey = '';
     this.buildLut();
   }
 
@@ -186,7 +188,15 @@
       var idx = indices[i] | 0;
       if (idx >= 0 && idx < len && !ex[idx]) { ex[idx] = 1; changed = true; }
     }
-    if (changed) this.dirty = true;
+    if (changed) {
+      this.dirty = true;
+      this._sightVer = (this._sightVer || 0) + 1;
+    }
+  };
+
+  /* 视线阻挡变化（开门、出口等）时强制下一帧重算射线 */
+  Fog.prototype.invalidate = function () {
+    this._sightVer = (this._sightVer || 0) + 1;
   };
 
   Fog.prototype.drainNewExplored = function () {
@@ -204,17 +214,35 @@
     } else {
       this._boostCur = this._boostTarget;
     }
-    this._inUpdate = true;
-    try {
-      if (extraSources && extraSources.length) {
-        var list = [{ x: px, y: py }];
-        for (var s = 0; s < extraSources.length; s++) list.push(extraSources[s]);
-        this.lookMany(list, sight);
-      } else {
-        this.look(px, py, sight);
+    /* 站桩读题时跳过射线：位置、视野加成、队友与视线版本都没变 */
+    var qpx = Math.round(px * 25) / 25;
+    var qpy = Math.round(py * 25) / 25;
+    var qboost = Math.round(this._boostCur * 20) / 20;
+    var peersKey = '';
+    if (extraSources && extraSources.length) {
+      for (var ps = 0; ps < extraSources.length; ps++) {
+        var src0 = extraSources[ps];
+        if (!src0) { peersKey += ';'; continue; }
+        peersKey += (Math.round(src0.x * 12) / 12) + ',' + (Math.round(src0.y * 12) / 12);
+        if (src0.rBonus) peersKey += '@' + src0.rBonus;
+        peersKey += ';';
       }
-    } finally {
-      this._inUpdate = false;
+    }
+    var lookKey = qpx + '|' + qpy + '|' + qboost + '|' + (this._sightVer || 0) + '|' + peersKey;
+    if (lookKey !== this._lookKey) {
+      this._lookKey = lookKey;
+      this._inUpdate = true;
+      try {
+        if (extraSources && extraSources.length) {
+          var list = [{ x: px, y: py }];
+          for (var s = 0; s < extraSources.length; s++) list.push(extraSources[s]);
+          this.lookMany(list, sight);
+        } else {
+          this.look(px, py, sight);
+        }
+      } finally {
+        this._inUpdate = false;
+      }
     }
     var f = this.field, tg = this.target, k = Math.min(1, dt * 5.5), changed = false;
     for (var i = 0; i < f.length; i++) {
@@ -246,12 +274,16 @@
   Fog.prototype.revealAll = function () {
     this.clearAll = true;
     for (var i = 0; i < this.explored.length; i++) this.explored[i] = 1;
+    this._sightVer = (this._sightVer || 0) + 1;
+    this._lookKey = '';
   };
   Fog.prototype.reset = function () {
     this.clearAll = false;
     this.newlyExplored = [];
     this._boostTarget = 0;
     this._boostCur = 0;
+    this._sightVer = (this._sightVer || 0) + 1;
+    this._lookKey = '';
     for (var i = 0; i < this.explored.length; i++) {
       this.explored[i] = 0; this.vis[i] = 0; this.target[i] = 1; this.field[i] = 1;
     }
@@ -272,9 +304,17 @@
     this.c.width = Math.ceil(vw / 4);
     this.c.height = Math.ceil(vh / 4);
   };
-  Light.prototype.draw = function (g, vw, vh, lights, ambient) {
+  /* (g, w, h, cam, zoom, lights, amb, dt)。dt 省略时按 60fps 推进，高刷下脉动速度保持一致。
+     * 也兼容旧调用 (g, vw, vh, lights, ambient, dt)。 */
+  Light.prototype.draw = function (g, w, h, cam, zoom, lights, ambient, dt) {
+    if (cam && typeof cam.length === 'number') {
+      dt = lights;
+      ambient = zoom;
+      lights = cam;
+    }
     var c = this.g, k = 0.25;
-    this.t += 0.016;
+    var stepT = (typeof dt === 'number' && isFinite(dt) && dt > 0 && dt < 0.2) ? dt : 0.016;
+    this.t += stepT;
     c.globalCompositeOperation = 'source-over';
     c.globalAlpha = 1;
     c.fillStyle = ambient;
@@ -304,7 +344,7 @@
     c.globalCompositeOperation = 'source-over';
     g.save();
     g.globalCompositeOperation = 'multiply';
-    g.drawImage(this.c, 0, 0, vw, vh);
+    g.drawImage(this.c, 0, 0, w, h);
     g.restore();
   };
 

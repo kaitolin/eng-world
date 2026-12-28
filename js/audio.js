@@ -31,7 +31,6 @@
   var stepIdx = 0;
   var barCount = 0;
   var duckUntil = 0;
-  var duckRestoreTimer = null;
   var hiddenPaused = false;
 
   /* ---------- 工具 ---------- */
@@ -543,14 +542,19 @@
       bgmDuckGain.gain.exponentialRampToValueAtTime(DUCK_LEVEL, now + 0.055);
       bgmDuckGain.gain.setValueAtTime(DUCK_LEVEL, duckUntil);
       bgmDuckGain.gain.exponentialRampToValueAtTime(1.0, duckUntil + 0.36);
+    } catch (e) { /* 忽略 */ }
+  }
 
-      if (duckRestoreTimer !== null) clearTimeout(duckRestoreTimer);
-      duckRestoreTimer = setTimeout(function () {
-        duckRestoreTimer = null;
-        if (ctx && bgmDuckGain && ctx.currentTime >= duckUntil - 0.05) {
-          rampGain(bgmDuckGain.gain, 1.0, 0.25);
-        }
-      }, Math.ceil((duckUntil - now) * 1000) + 60);
+  /* 朗读结束时取消未完成的闪避曲线，0.18s 内平滑回到满音量 */
+  function unduck() {
+    try {
+      if (!ctx || !bgmDuckGain) return;
+      var now = ctx.currentTime;
+      duckUntil = now;
+      var cur = safeGainVal(bgmDuckGain.gain.value);
+      bgmDuckGain.gain.cancelScheduledValues(now);
+      bgmDuckGain.gain.setValueAtTime(cur, now);
+      bgmDuckGain.gain.exponentialRampToValueAtTime(1.0, now + 0.18);
     } catch (e) { /* 忽略 */ }
   }
 
@@ -754,6 +758,23 @@
       }
       playTone(sfxMaster, { t: t + 0.38, freq: midiHz(69), dur: 0.45, vol: 0.08, atk: 0.01, type: 'sine' });
       playTone(sfxMaster, { t: t + 0.38, freq: midiHz(72), dur: 0.45, vol: 0.08, atk: 0.01, type: 'sine' });
+    },
+
+    /* 疾跑 / 探照冷却完成：轻柔双音提示 */
+    ready: function (t) {
+      playTone(sfxMaster, { t: t, freq: 784, dur: 0.08, vol: 0.07, atk: 0.004, type: 'sine' });
+      playTone(sfxMaster, { t: t + 0.07, freq: 1174.66, dur: 0.16, vol: 0.085, atk: 0.003, type: 'sine' });
+      playTone(sfxMaster, { t: t + 0.07, freq: 1760, dur: 0.12, vol: 0.03, atk: 0.003, type: 'triangle' });
+    },
+
+    /* 探照致盲：明亮上行闪烁 */
+    dazzle: function (t) {
+      var notes = [1318.5, 1568, 1975.5, 2349.3, 3135.96];
+      for (var i = 0; i < notes.length; i++) {
+        playTone(sfxMaster, { t: t + i * 0.026, freq: notes[i], dur: 0.14, vol: 0.055, atk: 0.002, type: 'sine' });
+      }
+      playTone(sfxMaster, { t: t, freq: 2093, dur: 0.22, vol: 0.04, atk: 0.004, type: 'triangle' });
+      playNoise(sfxMaster, { t: t, dur: 0.08, vol: 0.03, freq: 4200, freqEnd: 1800, Q: 0.8, filterType: 'highpass' });
     }
   };
 
@@ -787,6 +808,10 @@
         stopScheduler();
         if (ctx && bgmMaster && musicOn) rampGain(bgmMaster.gain, 0.0001, 0.08);
       } else {
+        if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+          var resumed = ctx.resume();
+          if (resumed && typeof resumed.then === 'function') resumed.then(syncScheduler, function () {});
+        }
         if (ctx && bgmMaster && musicOn) rampGain(bgmMaster.gain, BGM_GAIN, 0.16);
         syncScheduler();
       }
@@ -802,6 +827,7 @@
     setMusicMode: setMusicMode,
     getMusicMode: getMusicMode,
     duck: duck,
+    unduck: unduck,
     play: play
   };
 
