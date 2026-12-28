@@ -10,7 +10,8 @@
   var mpProfile = null, mpView = 'entry';
   var inGame = false;
   var lastBuffKey = '', lastPeersHtml = '', lastPeerMode = 'coop';
-  var SPEED_LIMIT_MS = 3500;
+  var lastWinData = null, speakToken = 0;
+  var skillWasCooling = { dash: false, flare: false };
   var LEVEL_ICONS = { asylum: '🏥', manor: '🏰', clockwork: '🕰️', random: '🎲' };
   var MUT_ICONS = { standard: '⚖️', treasure: '🎁', stealth: '🥷', blitz: '⚡' };
 
@@ -75,8 +76,8 @@
   /* ---------- 初始化 ---------- */
   UI.init = function (gameApi) {
     api = gameApi;
-    ['hud', 'hud-gems', 'hud-hints', 'hud-combo', 'hud-buffs', 'hud-obj', 'hud-room', 'hud-peers',
-      'onboard-tip', 'onboard-text', 'emote-bar', 'skill-bar', 'btn-dash', 'dash-cd', 'btn-flare', 'flare-cd',
+    ['hud', 'hud-gems', 'hud-hints', 'hud-combo', 'hud-buffs', 'hud-obj', 'hud-room', 'hud-mutator', 'hud-ping', 'hud-peers',
+      'reconnect-bar', 'onboard-tip', 'onboard-text', 'emote-toggle', 'emote-bar', 'skill-bar', 'btn-dash', 'dash-cd', 'btn-flare', 'flare-cd',
       'btn-home', 'btn-leave-room', 'btn-book', 'btn-music', 'btn-sound', 'btn-set', 'btn-help', 'btn-act', 'minimap',
       'banner', 'toast', 'loading', 'load-fill',
       'title', 'title-art', 't-new', 't-mp', 't-continue', 't-continue-meta', 't-book', 't-profile', 't-set', 't-help',
@@ -85,18 +86,18 @@
       'quiz', 'q-icon', 'q-title', 'q-dots', 'q-hearts', 'q-close',
       'q-badges', 'q-combo', 'q-shield', 'q-ambush',
       'q-boss', 'q-boss-fill', 'q-boss-text', 'q-boss-note',
-      'q-body', 'q-kind', 'q-stars', 'q-speed-track', 'q-speed-fill', 'q-prompt', 'q-sub', 'q-opts', 'q-spell', 'q-sort',
+      'q-body', 'q-kind', 'q-stars', 'q-speed-wrap', 'q-speed-lbl', 'q-speed-track', 'q-speed-fill', 'q-prompt', 'q-sub', 'q-opts', 'q-spell', 'q-sort',
       'q-feedback', 'q-result', 'q-foot', 'q-hint', 'q-speak', 'q-next',
       'book', 'b-close', 'b-tabs', 'b-search', 'b-sum', 'b-list', 'b-practice',
       'profile', 'p-close', 'p-stats', 'p-medals',
       'set', 's-close', 's-books', 's-spell', 's-listen', 's-sound', 's-music', 's-rate', 's-rate-val', 's-custom', 's-import',
       's-import-msg', 's-home', 's-reset-game', 's-reset-words',
       'help', 'h-close',
-      'win', 'w-grade', 'w-p', 'w-medals', 'w-board', 'w-stats', 'w-list', 'w-lobby', 'w-practice', 'w-again', 'w-close',
+      'win', 'w-grade', 'w-p', 'w-medals', 'w-awards', 'w-board', 'w-stats', 'w-list', 'w-lobby', 'w-rematch', 'w-practice', 'w-again', 'w-close',
       'mp', 'mp-title', 'mp-close', 'mp-entry', 'mp-avatar', 'mp-name', 'mp-skins', 'mp-create', 'mp-code', 'mp-join',
       'mp-err', 'mp-lobby', 'mp-room-code', 'mp-copy', 'mp-leave', 'mp-players', 'mp-mode', 'mp-levels',
-      'mp-seed-wrap', 'mp-seed-val', 'mp-seed-roll', 'mp-mutators', 'mp-mutator-desc', 'mp-shared-books',
-      'mp-lobby-tip', 'mp-ready', 'mp-start',
+      'mp-seed-wrap', 'mp-seed-val', 'mp-seed-roll', 'mp-mutators', 'mp-mutator-desc', 'mp-shared-books', 'mp-lock',
+      'mp-lobby-skins', 'mp-lobby-tip', 'mp-ready', 'mp-start',
       'confirm', 'c-text', 'c-yes', 'c-no'].forEach(function (id) { el[key(id)] = $(id); });
     mpProfile = Net ? Net.loadProfile() : { name: '蛋仔', skin: 'yellow' };
     buildLevelButtons();
@@ -140,16 +141,33 @@
     });
   }
 
+  function addSkinBtn(parent, sk, compact) {
+    var b = add(parent, 'button', 'skin-btn' + (compact ? ' dot' : ''));
+    b.setAttribute('data-skin', sk.id);
+    b.type = 'button';
+    b.title = sk.name;
+    var dot = add(b, 'span', 'peer-dot');
+    dot.style.background = sk.body;
+    if (!compact) b.appendChild(document.createTextNode(sk.name));
+    return b;
+  }
   function buildSkinButtons() {
     if (!Net) return;
     el.mpSkins.innerHTML = '';
+    if (el.mpLobbySkins) el.mpLobbySkins.innerHTML = '';
     Net.SKINS.forEach(function (sk) {
-      var b = add(el.mpSkins, 'button', 'skin-btn');
-      b.setAttribute('data-skin', sk.id);
-      var dot = add(b, 'span', 'peer-dot');
-      dot.style.background = sk.body;
-      b.appendChild(document.createTextNode(sk.name));
+      addSkinBtn(el.mpSkins, sk, false);
+      if (el.mpLobbySkins) addSkinBtn(el.mpLobbySkins, sk, true);
     });
+  }
+  function chooseSkin(skinId, fromLobby) {
+    if (!skinId) return;
+    mpProfile.skin = skinId;
+    if (Net) Net.saveProfile({ skin: mpProfile.skin });
+    renderMpSkins();
+    drawAvatarPreview(mpProfile.skin);
+    if (fromLobby && api.mpUpdateProfile) api.mpUpdateProfile({ skin: mpProfile.skin });
+    api.sfx('click');
   }
 
   function drawAvatarPreview(skinId) {
@@ -262,8 +280,17 @@
     el.btnFlare.onclick = function () { if (api.useFlare) api.useFlare(); };
     el.onboardTip.onclick = function () {
       UI.onboard('');
+      if (api.dismissOnboard) api.dismissOnboard();
       api.sfx('click');
     };
+    if (el.emoteToggle) {
+      el.emoteToggle.onclick = function () {
+        var open = !el.emoteBar.classList.contains('open');
+        el.emoteBar.classList.toggle('open', open);
+        el.emoteToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        api.sfx('click');
+      };
+    }
     el.hudPeers.onclick = function (e) {
       var b = e.target.closest ? e.target.closest('.peer-cheer') : null;
       if (!b) return;
@@ -287,12 +314,39 @@
     el.mpSkins.onclick = function (e) {
       var b = e.target.closest ? e.target.closest('.skin-btn') : null;
       if (!b) return;
-      mpProfile.skin = b.getAttribute('data-skin');
-      if (Net) Net.saveProfile({ skin: mpProfile.skin });
-      renderMpSkins();
-      drawAvatarPreview(mpProfile.skin);
-      api.sfx('click');
+      chooseSkin(b.getAttribute('data-skin'), false);
     };
+    if (el.mpLobbySkins) {
+      el.mpLobbySkins.onclick = function (e) {
+        var b = e.target.closest ? e.target.closest('.skin-btn') : null;
+        if (!b) return;
+        chooseSkin(b.getAttribute('data-skin'), true);
+      };
+    }
+    if (el.mpPlayers) {
+      el.mpPlayers.onclick = function (e) {
+        var b = e.target.closest ? e.target.closest('button[data-act]') : null;
+        if (!b) return;
+        var act = b.getAttribute('data-act');
+        var id = b.getAttribute('data-id');
+        if (!id) return;
+        if (act === 'kick') {
+          UI.confirm('把这位小伙伴请出房间？', '请出', function () {
+            if (api.mpKick) api.mpKick(id);
+          });
+        } else if (act === 'host') {
+          UI.confirm('把房主交给这位小伙伴？', '移交', function () {
+            if (api.mpTransferHost) api.mpTransferHost(id);
+          });
+        }
+      };
+    }
+    if (el.mpLock) {
+      el.mpLock.onchange = function () {
+        if (!Net || !Net.isHost()) return;
+        if (api.mpToggleLock) api.mpToggleLock(!!el.mpLock.checked);
+      };
+    }
     el.mpCreate.onclick = function () {
       var name = el.mpName.value.trim() || mpProfile.name;
       mpProfile = Net.saveProfile({ name: name, skin: mpProfile.skin });
@@ -403,7 +457,10 @@
       returnHome();
     };
     el.sResetGame.onclick = function () {
-      UI.confirm('重新开始会清空现在的冒险进度（宝石、铁门、地图），确定吗？', '重新开始', function () { api.resetGame(); });
+      UI.confirm('重新开始会清空现在的冒险进度（宝石、铁门、地图），确定吗？', '重新开始', function () {
+        close('set');
+        api.resetGame();
+      });
     };
     el.sResetWords.onclick = function () {
       UI.confirm('清空所有单词的学习记录和错题本？', '清空', function () {
@@ -413,11 +470,16 @@
     };
     el.hClose.onclick = function () { close('help'); };
     el.wLobby.onclick = function () { close('win'); api.mpReturnLobby(); };
+    if (el.wRematch) {
+      el.wRematch.onclick = function () {
+        if (api.mpRematch) api.mpRematch();
+      };
+    }
     el.wAgain.onclick = function () { close('win'); api.newGame(); };
     el.wPractice.onclick = function () {
       var ws = Q.mistakes();
       close('win');
-      api.practice(ws);
+      api.practice(ws, true);
     };
     el.wClose.onclick = function () { close('win'); api.toTitle(); };
     el.cYes.onclick = function () {
@@ -458,8 +520,32 @@
     var q = s.q;
     if (q.kind === 'spell') {
       if (k === 'Backspace') { backspace(); e.preventDefault(); }
+      else if (k === 'Tab') { useHint(); e.preventDefault(); }
       else if (/^[a-zA-Z'-]$/.test(k)) { typeKey(k); e.preventDefault(); }
-    } else if (q.options && q.options.length && k >= '1' && k <= '4') {
+      return;
+    }
+    if ((k === 'r' || k === 'R') && q.speak && Q.canSpeak && Q.canSpeak()) {
+      Q.speak(q.speak);
+      e.preventDefault();
+      return;
+    }
+    if (k === 'h' || k === 'H') {
+      useHint();
+      e.preventDefault();
+      return;
+    }
+    if (q.kind === 'sort' && k >= '1' && k <= '6') {
+      var idx = +k - 1;
+      if (q.chips && idx < q.chips.length) toggleChip(idx);
+      e.preventDefault();
+      return;
+    }
+    if (q.kind === 'sort' && k === 'Enter' && s.picked.length === q.need) {
+      confirmSort();
+      e.preventDefault();
+      return;
+    }
+    if (q.options && q.options.length && k >= '1' && k <= '4') {
       pick(+k - 1);
       e.preventDefault();
     }
@@ -513,8 +599,16 @@
     el.hudCombo.classList.add('hidden');
     el.hudBuffs.classList.add('hidden');
     el.hudBuffs.innerHTML = '';
+    if (el.hudMutator) el.hudMutator.classList.add('hidden');
+    if (el.hudPing) el.hudPing.classList.add('hidden');
+    if (el.reconnectBar) el.reconnectBar.classList.add('hidden');
     el.hudPeers.classList.add('hidden');
     el.emoteBar.classList.add('hidden');
+    el.emoteBar.classList.remove('open');
+    if (el.emoteToggle) {
+      el.emoteToggle.classList.add('hidden');
+      el.emoteToggle.setAttribute('aria-expanded', 'false');
+    }
     el.skillBar.classList.add('hidden');
     el.onboardTip.classList.add('hidden');
     el.minimap.classList.add('hidden');
@@ -523,13 +617,22 @@
   };
   UI.hideTitle = function (isMp) {
     inGame = true;
-    el.title.classList.add('hidden');
-    el.setup.classList.add('hidden');
-    el.mp.classList.add('hidden');
-    ['setup', 'mp'].forEach(function (id) {
-      var idx = stack.indexOf(id);
-      if (idx >= 0) stack.splice(idx, 1);
+    if (session) {
+      clearTimeout(session.timer);
+      stopSpeedBar();
+      session = null;
+      speakToken++;
+      if (Q.stopSpeak) Q.stopSpeak();
+    }
+    confirmCb = null;
+    ['title', 'setup', 'mp', 'set', 'help', 'book', 'profile', 'confirm', 'win', 'quiz'].forEach(function (id) {
+      if (el[id]) el[id].classList.add('hidden');
     });
+    stack.slice().forEach(function (id) {
+      if (el[id]) el[id].classList.add('hidden');
+    });
+    stack = [];
+    if (api && api.modal) api.modal(false);
     el.hud.classList.remove('hidden');
     el.minimap.classList.remove('hidden');
     el.skillBar.classList.remove('hidden');
@@ -539,6 +642,11 @@
     el.btnLeaveRoom.classList.toggle('hidden', !isMp);
     el.hudPeers.classList.toggle('hidden', !isMp);
     el.emoteBar.classList.toggle('hidden', !isMp);
+    el.emoteBar.classList.remove('open');
+    if (el.emoteToggle) {
+      el.emoteToggle.classList.toggle('hidden', !isMp);
+      el.emoteToggle.setAttribute('aria-expanded', 'false');
+    }
   };
   UI.loading = function (p) {
     if (p < 1) el.loading.classList.remove('hidden');
@@ -547,10 +655,25 @@
   };
 
   function inferBuffKind(text) {
+    if (text.indexOf('💖') >= 0 || text.indexOf('鼓舞') >= 0) return 'morale';
     if (text.indexOf('🛡️') >= 0 || text.indexOf('护盾') >= 0) return 'shield';
     if (text.indexOf('📡') >= 0 || text.indexOf('雷达') >= 0) return 'radar';
     if (text.indexOf('⚡') >= 0 || text.indexOf('👢') >= 0 || text.indexOf('疾') >= 0) return 'boots';
     return '';
+  }
+  function numOrNull(v) {
+    return (typeof v === 'number' && isFinite(v)) ? v : null;
+  }
+  function parseRemain(text) {
+    var m = String(text || '').match(/(\d+(?:\.\d+)?)/);
+    return m ? parseFloat(m[1]) : null;
+  }
+  function pushBuff(out, text, kind, remain) {
+    if (!text) return;
+    var k = kind || inferBuffKind(text);
+    var rem = remain;
+    if (rem == null && (k === 'radar' || k === 'boots' || k === 'morale')) rem = parseRemain(text);
+    out.push({ text: text, kind: k, remain: rem });
   }
   function normalizeBuffs(buffs) {
     var out = [];
@@ -559,24 +682,31 @@
       buffs.forEach(function (it) {
         if (!it) return;
         if (typeof it === 'string') {
-          out.push({ text: it, kind: inferBuffKind(it) });
+          pushBuff(out, it, inferBuffKind(it), null);
         } else if (typeof it === 'object') {
+          var kind = it.kind || it.type || it.power || '';
+          var remain = numOrNull(it.left);
+          if (remain == null) remain = numOrNull(it.sec);
+          if (remain == null) remain = numOrNull(it.remain);
+          if (remain == null && (kind === 'radar' || kind === 'boots' || kind === 'morale')) remain = numOrNull(it.val);
           var txt = it.text || it.label || '';
-          if (!txt && (it.type || it.power || it.kind)) {
-            var k = it.type || it.power || it.kind;
-            if (k === 'shield' && (it.count || it.val || 0) > 0) txt = '🛡️ ×' + (it.count || it.val);
-            else if (k === 'radar' && (it.left || it.sec || it.val || 0) > 0) txt = '📡 ' + Math.ceil(it.left || it.sec || it.val) + 's';
-            else if (k === 'boots' && (it.left || it.sec || it.val || 0) > 0) txt = '⚡ ' + Math.ceil(it.left || it.sec || it.val) + 's';
+          if (!txt && kind) {
+            if (kind === 'shield' && (it.count || it.val || 0) > 0) txt = '🛡️ ×' + (it.count || it.val);
+            else if (kind === 'radar' && (remain || 0) > 0) txt = '📡 ' + Math.ceil(remain) + 's';
+            else if (kind === 'boots' && (remain || 0) > 0) txt = '⚡ ' + Math.ceil(remain) + 's';
+            else if (kind === 'morale') txt = (remain || 0) > 0 ? ('💖 鼓舞 ' + Math.ceil(remain) + 's') : '💖 鼓舞';
           } else if (txt && it.icon && txt.indexOf(it.icon) !== 0) {
             txt = it.icon + ' ' + txt;
           }
-          if (txt) out.push({ text: txt, kind: it.kind || it.type || it.power || inferBuffKind(txt) });
+          if (kind === 'morale' && txt && txt.indexOf('鼓舞') < 0 && txt.indexOf('💖') < 0) txt = '💖 鼓舞 ' + txt;
+          pushBuff(out, txt, kind, remain);
         }
       });
     } else if (typeof buffs === 'object') {
-      if (buffs.shield > 0) out.push({ text: '🛡️ ×' + buffs.shield, kind: 'shield' });
-      if (buffs.radar > 0) out.push({ text: '📡 ' + Math.ceil(buffs.radar) + 's', kind: 'radar' });
-      if (buffs.boots > 0) out.push({ text: '⚡ ' + Math.ceil(buffs.boots) + 's', kind: 'boots' });
+      if (buffs.shield > 0) pushBuff(out, '🛡️ ×' + buffs.shield, 'shield', null);
+      if (buffs.radar > 0) pushBuff(out, '📡 ' + Math.ceil(buffs.radar) + 's', 'radar', buffs.radar);
+      if (buffs.boots > 0) pushBuff(out, '⚡ ' + Math.ceil(buffs.boots) + 's', 'boots', buffs.boots);
+      if (buffs.morale > 0) pushBuff(out, '💖 鼓舞 ' + Math.ceil(buffs.morale) + 's', 'morale', buffs.morale);
     }
     return out;
   }
@@ -620,7 +750,10 @@
 
     if ('buffs' in d) {
       var list = normalizeBuffs(d.buffs);
-      var bKey = list.map(function (b) { return b.kind + ':' + b.text; }).join('|');
+      var bKey = list.map(function (b) {
+        var expiring = (b.kind === 'radar' || b.kind === 'boots') && b.remain != null && b.remain <= 2.5 && b.remain > 0;
+        return b.kind + ':' + b.text + (expiring ? '!' : '');
+      }).join('|');
       if (bKey !== lastBuffKey) {
         lastBuffKey = bKey;
         if (!list.length) {
@@ -629,21 +762,56 @@
         } else {
           el.hudBuffs.classList.remove('hidden');
           el.hudBuffs.innerHTML = list.map(function (b) {
-            return '<span class="buff-tag ' + esc(b.kind) + '">' + esc(b.text) + '</span>';
+            var expiring = (b.kind === 'radar' || b.kind === 'boots') && b.remain != null && b.remain <= 2.5 && b.remain > 0;
+            return '<span class="buff-tag ' + esc(b.kind) + (expiring ? ' expiring' : '') + '">' + esc(b.text) + '</span>';
           }).join('');
+        }
+      }
+    }
+
+    if (el.hudMutator && ('mutatorText' in d)) {
+      if (!d.mutatorText) {
+        el.hudMutator.classList.add('hidden');
+        el.hudMutator.textContent = '';
+      } else {
+        el.hudMutator.classList.remove('hidden');
+        if (el.hudMutator.textContent !== d.mutatorText) el.hudMutator.textContent = d.mutatorText;
+      }
+    }
+    if (el.hudPing && ('pingMs' in d)) {
+      var ping = d.pingMs;
+      if (ping == null || ping === '' || !isFinite(+ping)) {
+        el.hudPing.classList.add('hidden');
+      } else {
+        var ms = Math.max(0, Math.round(+ping));
+        var tone = ms < 80 ? 'good' : (ms < 160 ? 'mid' : 'bad');
+        var ico = tone === 'good' ? '🟢' : (tone === 'mid' ? '🟡' : '🔴');
+        var pText = ico + ' ' + ms + 'ms';
+        el.hudPing.classList.remove('hidden', 'good', 'mid', 'bad');
+        el.hudPing.classList.add(tone);
+        if (el.hudPing.getAttribute('data-v') !== pText) {
+          el.hudPing.setAttribute('data-v', pText);
+          el.hudPing.textContent = pText;
         }
       }
     }
   };
 
-  function updateSkillBtn(btn, cdEl, cd, maxCd, active) {
+  function updateSkillBtn(btn, cdEl, cd, maxCd, active, which) {
     if (!btn || !cdEl) return;
     var rem = Math.max(0, Number(cd) || 0);
     var max = Math.max(0.1, Number(maxCd) || 1);
     var isAct = !!active;
     var cooling = !isAct && rem > 0.05;
+    var wasCooling = !!(which && skillWasCooling[which]);
+    if (which) skillWasCooling[which] = cooling;
     btn.classList.toggle('active', isAct);
     btn.classList.toggle('cooling', cooling);
+    if (wasCooling && !cooling && !isAct) {
+      btn.classList.remove('ready-pop');
+      void btn.offsetWidth;
+      btn.classList.add('ready-pop');
+    }
     cdEl.classList.toggle('hidden', !cooling);
     if (cooling) {
       var pct = Math.min(100, Math.max(0, (rem / max) * 100));
@@ -653,8 +821,8 @@
   }
   UI.skills = function (s) {
     if (!s) return;
-    updateSkillBtn(el.btnDash, el.dashCd, s.dashCd, s.dashMax || 5, s.dashActive);
-    updateSkillBtn(el.btnFlare, el.flareCd, s.flareCd, s.flareMax || 10, s.flareActive);
+    updateSkillBtn(el.btnDash, el.dashCd, s.dashCd, s.dashMax || 5, s.dashActive, 'dash');
+    updateSkillBtn(el.btnFlare, el.flareCd, s.flareCd, s.flareMax || 10, s.flareActive, 'flare');
   };
 
   UI.peers = function (list, selfId, mode) {
@@ -666,13 +834,15 @@
     var html = '';
     (list || []).forEach(function (p) {
       var sk = Net.skinOf(p.skin);
+      var offline = !!p.offline;
       var st = p.status === 'boss' ? '🎩' : (p.status === 'quiz' ? '💭' : '');
       var isMe = p.id === selfId;
-      html += '<div class="peer-chip' + (isMe ? ' me' : '') + '">' +
+      var meta = offline ? '📡 重连中…' : ('💎' + (p.gems || 0) + (st ? ' ' + st : ''));
+      html += '<div class="peer-chip' + (isMe ? ' me' : '') + (offline ? ' offline' : '') + '">' +
         '<span class="peer-dot" style="background:' + sk.body + '"></span>' +
         '<span class="peer-name">' + (p.isHost ? '👑' : '') + esc(p.name) + '</span>' +
-        '<span class="peer-meta">💎' + (p.gems || 0) + (st ? ' ' + st : '') + '</span>' +
-        (isMe ? '' : '<button class="peer-cheer" data-peer="' + esc(p.id) + '" title="' + cheerTip + '">💖</button>') +
+        '<span class="peer-meta">' + meta + '</span>' +
+        (isMe || offline ? '' : '<button class="peer-cheer" data-peer="' + esc(p.id) + '" title="' + cheerTip + '">💖</button>') +
         '</div>';
     });
     if (html !== lastPeersHtml) {
@@ -691,6 +861,16 @@
     el.banner.classList.add('show');
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(function () { el.banner.classList.remove('show'); }, 2300);
+  };
+  UI.reconnectBanner = function (text) {
+    if (!el.reconnectBar) return;
+    if (!text) {
+      el.reconnectBar.textContent = '';
+      el.reconnectBar.classList.add('hidden');
+      return;
+    }
+    el.reconnectBar.textContent = text;
+    el.reconnectBar.classList.remove('hidden');
   };
   UI.onboard = function (text) {
     if (!el.onboardTip) return;
@@ -722,10 +902,15 @@
 
   /* ---------- 多人联机弹层 ---------- */
   function renderMpSkins() {
-    var btns = el.mpSkins.querySelectorAll('.skin-btn');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle('on', btns[i].getAttribute('data-skin') === mpProfile.skin);
+    function mark(root) {
+      if (!root) return;
+      var btns = root.querySelectorAll('.skin-btn');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].classList.toggle('on', btns[i].getAttribute('data-skin') === mpProfile.skin);
+      }
     }
+    mark(el.mpSkins);
+    mark(el.mpLobbySkins);
   }
   UI.openMp = function (prefillCode) {
     mpView = 'entry';
@@ -757,11 +942,18 @@
       if (p) {
         var sk = Net.skinOf(p.skin);
         var isMe = p.id === selfId;
-        var badge = p.isHost ? '👑 房主' : (p.ready ? '✅ 已准备' : '⏳ 等待准备');
-        html += '<div class="p-slot' + (isMe ? ' me' : '') + '">' +
+        var offline = !!p.offline;
+        var badge = offline ? '📡 重连中…' : (p.isHost ? '👑 房主' : (p.ready ? '✅ 已准备' : '⏳ 等待准备'));
+        var ops = '';
+        if (isHost && !isMe && p.id) {
+          ops = '<div class="p-slot-ops">' +
+            '<button type="button" data-act="host" data-id="' + esc(p.id) + '">👑 移交</button>' +
+            '<button type="button" data-act="kick" data-id="' + esc(p.id) + '">✕ 请出</button></div>';
+        }
+        html += '<div class="p-slot' + (isMe ? ' me' : '') + (offline ? ' offline' : '') + '">' +
           '<span class="peer-dot" style="background:' + sk.body + ';width:22px;height:22px"></span>' +
           '<div class="p-slot-info"><div class="p-slot-name">' + esc(p.name) + (isMe ? '（我）' : '') + '</div>' +
-          '<div class="p-slot-sub">' + esc(sk.name) + ' · ' + badge + '</div></div></div>';
+          '<div class="p-slot-sub">' + esc(sk.name) + ' · ' + badge + '</div></div>' + ops + '</div>';
       } else {
         html += '<div class="p-slot empty">等待小伙伴加入…</div>';
       }
@@ -794,6 +986,11 @@
     el.mpSeedRoll.classList.toggle('hidden', !isHost);
     el.mpSharedBooks.checked = !!cfg.sharedBooks;
     el.mpSharedBooks.disabled = !isHost;
+    if (el.mpLock) {
+      el.mpLock.checked = !!cfg.locked;
+      el.mpLock.disabled = !isHost;
+    }
+    renderMpSkins();
 
     var me = null;
     for (i = 0; i < ps.length; i++) if (ps[i].id === selfId) me = ps[i];
@@ -836,10 +1033,15 @@
       maxHp: cfg.bossMaxHp != null ? cfg.bossMaxHp : cfg.need,
       bossPhase: cfg.bossPhase || 1,
       q: null, locked: false, picked: [], spell: [], usedHint: false,
-      timer: 0, raf: 0, last: 0, qStart: 0, bossNote: ''
+      timer: 0, raf: 0, last: 0, qStart: 0, bossNote: '',
+      won: false, speedLimitMs: 3500, coopHold: false
     };
     var card = el.quiz.querySelector('.quiz-card');
-    if (card) card.classList.remove('shake', 'crit-pop');
+    if (card) {
+      card.classList.remove('shake', 'crit-pop', 'pop-in');
+      void card.offsetWidth;
+      card.classList.add('pop-in');
+    }
     el.quiz.classList.remove('hidden');
     if (stack.indexOf('quiz') < 0) stack.push('quiz');
     resetView();
@@ -898,29 +1100,57 @@
       session.raf = 0;
     }
   }
+  function questionLimitMs(q) {
+    if (q && q.speedLimitMs) return q.speedLimitMs;
+    if (Q.speedLimitMs) return Q.speedLimitMs(q);
+    return 3500;
+  }
+  function paintSpeed(pct) {
+    if (!el.qSpeedFill) return;
+    el.qSpeedFill.classList.remove('cool', 'warm', 'hot');
+    if (pct > 0.45) el.qSpeedFill.classList.add('cool');
+    else if (pct > 0.2) el.qSpeedFill.classList.add('warm');
+    else el.qSpeedFill.classList.add('hot');
+  }
+  function speedLabel(remMs, q, limitMs) {
+    if (q && q.kind === 'listen' && q.listenLeadMs && remMs > (limitMs - q.listenLeadMs)) {
+      return '🔊 听音中… 速答 ' + (limitMs / 1000).toFixed(1) + 's';
+    }
+    return '⚡ 速答奖励 ' + (Math.max(0, remMs) / 1000).toFixed(1) + 's';
+  }
   function startSpeedBar() {
     stopSpeedBar();
     var s = session;
     if (!s || !el.qSpeedFill) return;
+    var q = s.q;
+    var limitMs = questionLimitMs(q);
+    s.speedLimitMs = limitMs;
     s.qStart = nowMs();
-    el.qSpeedFill.style.width = '100%';
+    if (el.qSpeedWrap) el.qSpeedWrap.classList.remove('expired');
     el.qSpeedTrack.classList.remove('done');
+    el.qSpeedFill.style.width = '100%';
+    paintSpeed(1);
+    if (el.qSpeedLbl) el.qSpeedLbl.textContent = speedLabel(limitMs, q, limitMs);
     function tick() {
       if (!session || session !== s || s.locked) return;
-      var elapsed = nowMs() - s.qStart;
-      var pct = Math.max(0, 1 - elapsed / SPEED_LIMIT_MS);
+      var rem = limitMs - (nowMs() - s.qStart);
+      var pct = Math.max(0, rem / limitMs);
       el.qSpeedFill.style.width = (pct * 100).toFixed(1) + '%';
-      if (pct <= 0) {
+      paintSpeed(pct);
+      if (rem <= 0) {
         el.qSpeedTrack.classList.add('done');
+        if (el.qSpeedWrap) el.qSpeedWrap.classList.add('expired');
+        if (el.qSpeedLbl) el.qSpeedLbl.textContent = '🐢 慢慢想，不限时（答对仍可通关）';
         s.raf = 0;
         return;
       }
+      if (el.qSpeedLbl) el.qSpeedLbl.textContent = speedLabel(rem, q, limitMs);
       s.raf = requestAnimationFrame(tick);
     }
     s.raf = requestAnimationFrame(tick);
   }
 
-  function renderQuizBadges(comboOverride) {
+  function renderQuizBadges(comboOverride, shieldFlash) {
     var s = session;
     if (!s) return;
     var cfg = s.cfg;
@@ -934,13 +1164,23 @@
       var fever = combo >= 3;
       el.qCombo.classList.toggle('fever', fever);
       el.qCombo.classList.toggle('warm', !fever);
-      if (cfg.boss && fever) el.qCombo.textContent = '🔥 ×' + combo + ' · ⚡ 下题暴击!';
-      else if (fever) el.qCombo.textContent = '🔥 ×' + combo + ' 灵感';
+      if (cfg.boss) {
+        var mode = Q.nextBossCritMode ? Q.nextBossCritMode(combo) : (fever ? 'speed' : 'none');
+        if (mode === 'guaranteed') el.qCombo.textContent = '🔥 ×' + combo + ' · ⚡ 下题必暴击!';
+        else if (mode === 'speed') el.qCombo.textContent = '🔥 ×' + combo + ' · ⚡ 速答可暴击!';
+        else el.qCombo.textContent = '🔥 ×' + combo;
+      } else if (fever) el.qCombo.textContent = '🔥 ×' + combo + ' 灵感';
       else el.qCombo.textContent = '🔥 ×' + combo;
     }
-    el.qShield.classList.toggle('hidden', !hasShield);
+    var showShield = hasShield || !!shieldFlash;
+    el.qShield.classList.toggle('hidden', !showShield);
+    if (shieldFlash) {
+      el.qShield.classList.remove('shield-flash');
+      void el.qShield.offsetWidth;
+      el.qShield.classList.add('shield-flash');
+    }
     el.qAmbush.classList.toggle('hidden', !isAmbush);
-    el.qBadges.classList.toggle('hidden', !(showCombo || hasShield || isAmbush));
+    el.qBadges.classList.toggle('hidden', !(showCombo || showShield || isAmbush));
   }
 
   function renderHeaderState() {
@@ -971,17 +1211,21 @@
     el.qFeedback.classList.add('hidden');
     el.qResult.classList.add('hidden');
     el.qNext.classList.add('hidden');
+    if (el.qClose) el.qClose.classList.remove('hidden');
   }
 
   function next() {
     var s = session;
     if (!s) return;
+    if (s.cfg.quickWin && s.won) { quickFinish(); return; }
+    if (s.coopHold && !s.won) return;
     var now = Date.now();
     if (s.auto && now - s.last < 180) return;
     s.last = now;
     s.auto = false;
     clearTimeout(s.timer);
     stopSpeedBar();
+    speakToken++;
     if (s.cfg.boss) {
       if (s.hp <= 0) { finish(true); return; }
     } else if (s.done >= s.need) {
@@ -989,6 +1233,7 @@
     }
     if (s.cfg.hearts && s.hearts <= 0) { finish(false); return; }
     var tier = s.cfg.tier || (s.cfg.boss ? 'boss' : null);
+    if (s.cfg.boss && s.bossPhase >= 2) tier = 'boss2';
     var q = s.cfg.words
       ? Q.make(Q.pick(s.cfg.words, tier), Q.pickKind(s.cfg.kinds, tier))
       : Q.next(s.cfg.kinds, null, tier);
@@ -1035,8 +1280,20 @@
     el.qSpell.innerHTML = '';
     el.qSpell.classList.toggle('hidden', q.kind !== 'spell');
     if (q.kind === 'spell') {
-      var slots = add(el.qSpell, 'div', 'slots');
-      for (i = 0; i < q.answer.length; i++) add(slots, 'div', 'slot', '');
+      var len = q.answer.length;
+      var first = q.answer.charAt(0).toUpperCase();
+      var cue = len >= 7
+        ? ('共 ' + len + ' 个字母 · 首字母 ' + first + '（充裕拼写时间）')
+        : ('共 ' + len + ' 个字母');
+      add(el.qSpell, 'div', 'spell-cue', cue);
+      var slotCls = 'slots' + (len >= 11 ? ' long xlong' : (len >= 8 ? ' long' : ''));
+      var slots = add(el.qSpell, 'div', slotCls);
+      for (i = 0; i < len; i++) {
+        (function (idx) {
+          var slot = add(slots, 'div', 'slot', '');
+          slot.onclick = function () { undoTo(idx); };
+        })(i);
+      }
       var keys = add(el.qSpell, 'div', 'keys');
       q.letters.forEach(function (ch, n) {
         var b = add(keys, 'button', 'key', ch);
@@ -1044,6 +1301,8 @@
       });
       var back = add(keys, 'button', 'key back', '⌫');
       back.onclick = backspace;
+      var clr = add(keys, 'button', 'key back clear', '清空');
+      clr.onclick = clearSpell;
     }
 
     el.qSort.innerHTML = '';
@@ -1051,7 +1310,9 @@
     if (q.kind === 'sort') {
       var chips = add(el.qSort, 'div', 'chips');
       q.chips.forEach(function (c, n) {
-        var b = add(chips, 'button', 'chip', c.text);
+        var b = add(chips, 'button', 'chip');
+        if (n < 6) add(b, 'b', 'num', String(n + 1));
+        b.appendChild(document.createTextNode(c.text));
         b.onclick = function () { toggleChip(n); };
       });
       var okb = add(el.qSort, 'button', 'btn small', '选好了');
@@ -1059,7 +1320,10 @@
       okb.onclick = confirmSort;
     }
 
-    var canSpeak = !!q.speak && (q.kind === 'en2zh' || q.kind === 'pic' || q.kind === 'listen');
+    var canSpeak = !!q.speak && (
+      q.kind === 'en2zh' || q.kind === 'pic' || q.kind === 'listen' ||
+      (q.kind === 'spell' && Q.canSpeak && Q.canSpeak())
+    );
     el.qSpeak.classList.toggle('hidden', !canSpeak);
     if (q.kind === 'listen') Q.speak(q.speak);
     var hints = api.hints();
@@ -1081,12 +1345,35 @@
 
   function drawSlots() {
     var s = session, q = s.q, slots = el.qSpell.querySelectorAll('.slot');
-    for (var k = 0; k < slots.length; k++) slots[k].textContent = k < s.spell.length ? q.letters[s.spell[k]] : '';
+    for (var k = 0; k < slots.length; k++) {
+      var ch = k < s.spell.length ? q.letters[s.spell[k]] : '';
+      slots[k].textContent = ch || '';
+      slots[k].classList.toggle('filled', !!ch);
+      if (!s.locked) slots[k].classList.remove('ok', 'bad');
+    }
   }
-  function markSlots(ok) {
-    var slots = el.qSpell.querySelectorAll('.slot');
-    for (var k = 0; k < slots.length; k++) slots[k].classList.add(ok ? 'ok' : 'bad');
+  function markSlots() {
+    var s = session, q = s.q, slots = el.qSpell.querySelectorAll('.slot');
+    for (var k = 0; k < slots.length; k++) {
+      var ch = k < s.spell.length ? String(q.letters[s.spell[k]] || '') : '';
+      var good = ch.toLowerCase() === String(q.answer.charAt(k) || '').toLowerCase();
+      slots[k].classList.remove('ok', 'bad');
+      slots[k].classList.add(good ? 'ok' : 'bad');
+    }
   }
+  function releaseSpellFrom(index) {
+    var s = session;
+    if (!s || s.locked || !s.q || s.q.kind !== 'spell') return;
+    if (index < 0 || index >= s.spell.length) return;
+    var keys = el.qSpell.querySelectorAll('.key');
+    while (s.spell.length > index) {
+      var i = s.spell.pop();
+      if (keys[i]) keys[i].classList.remove('used');
+    }
+    drawSlots();
+  }
+  function undoTo(index) { releaseSpellFrom(index); }
+  function clearSpell() { releaseSpellFrom(0); }
   function typeLetter(i) {
     var s = session, q = s.q;
     if (!s || s.locked || q.kind !== 'spell') return;
@@ -1112,10 +1399,8 @@
   }
   function backspace() {
     var s = session;
-    if (!s || s.locked || s.q.kind !== 'spell' || !s.spell.length) return;
-    var i = s.spell.pop();
-    el.qSpell.querySelectorAll('.key')[i].classList.remove('used');
-    drawSlots();
+    if (!s || !s.spell.length) return;
+    releaseSpellFrom(s.spell.length - 1);
   }
 
   function toggleChip(i) {
@@ -1189,6 +1474,18 @@
     api.sfx('hint');
   }
 
+  function bonusText(res, isBoss) {
+    if (!res) return '';
+    var fever = !!res.fever, speed = !!res.speedBonus, crit = !!res.crit;
+    if (crit && fever && speed) return '⚡ 暴击 ×2！ · 🔥 灵感 · ⚡ 速答';
+    if (crit && speed) return '⚡ 暴击 ×2！ · ⚡ 速答';
+    if (crit && fever) return '⚡ 暴击 ×2！ · 🔥 灵感连击';
+    if (crit) return res.bonusLabel || '⚡ 暴击 ×2！';
+    if (fever && speed) return isBoss ? '🔥 灵感连击 · ⚡ 速答！' : '🔥 灵感连击 · ⚡ 速答！技能冷却 -1.5s';
+    if (speed && !isBoss) return '⚡ 速答！技能冷却 -1.5s';
+    return res.bonusLabel || '';
+  }
+
   function judge(ok) {
     var s = session, q = s.q;
     if (!s || s.locked) return;
@@ -1197,14 +1494,22 @@
     s.last = Date.now();
     var elapsedMs = Math.max(0, Math.round(nowMs() - (s.qStart || nowMs())));
     Q.record(q.word, ok);
-    var res = api.onAnswer ? api.onAnswer(ok, s.cfg, elapsedMs) : null;
+    var res = api.onAnswer ? api.onAnswer(ok, s.cfg, elapsedMs, s.speedLimitMs) : null;
     var shieldSaved = !!(res && res.shieldSaved);
+    var lostHeart = false;
 
     if (ok) {
       s.done++;
       if (s.cfg.boss && !s.cfg.coopBoss) {
         var dmg = (res && res.damage) || 1;
         s.hp = Math.max(0, s.hp - dmg);
+      }
+      if (s.cfg.coopBoss) {
+        var dmgC = (res && res.damage) || 1;
+        if (s.hp - dmgC <= 0) s.coopHold = true;
+      }
+      if (s.cfg.quickWin || (!s.cfg.boss && s.done >= s.need) || (s.cfg.boss && !s.cfg.coopBoss && s.hp <= 0)) {
+        s.won = true;
       }
       if (!res) api.sfx(s.cfg.boss ? 'hit' : 'ok');
       if (res && res.crit) {
@@ -1217,12 +1522,20 @@
       }
     } else {
       s.wrong++;
-      if (s.cfg.hearts && !shieldSaved) s.hearts--;
+      if (s.cfg.hearts && !shieldSaved) {
+        s.hearts--;
+        lostHeart = true;
+      }
       if (!res && !shieldSaved) api.sfx('bad');
     }
 
     renderHeaderState();
-    renderQuizBadges(res ? res.combo : null);
+    if (lostHeart && el.qHearts) {
+      el.qHearts.classList.remove('heart-shake');
+      void el.qHearts.offsetWidth;
+      el.qHearts.classList.add('heart-shake');
+    }
+    renderQuizBadges(res ? res.combo : null, shieldSaved);
     showFeedback(ok, res);
     blur();
   }
@@ -1234,9 +1547,8 @@
     var head = add(el.qFeedback, 'div', 'fb-head');
     if (ok) {
       add(head, 'div', 'fb-title good', '✅ 答对了！');
-      if (res && res.bonusLabel) {
-        add(head, 'span', 'fb-bonus' + (res.crit ? ' crit' : ''), res.bonusLabel);
-      }
+      var label = bonusText(res, !!(s.cfg && s.cfg.boss));
+      if (label) add(head, 'span', 'fb-bonus' + (res && res.crit ? ' crit' : ''), label);
     } else if (shieldSaved) {
       add(head, 'div', 'fb-title shield', '🛡️ 护盾抵挡了失误！正确答案：' + q.answer);
     } else {
@@ -1251,15 +1563,53 @@
     sp.onclick = function () { Q.speak(w.w); };
     el.qFeedback.classList.remove('hidden');
     el.qNext.classList.remove('hidden');
+    if (!ok && Q.canSpeak && Q.canSpeak() && w && w.w) {
+      var token = ++speakToken;
+      var spoken = w.w;
+      setTimeout(function () {
+        if (token !== speakToken || !session) return;
+        Q.speak(spoken);
+      }, 120);
+    }
+    if (ok && s.cfg.quickWin) {
+      s.auto = true;
+      s.won = true;
+      clearTimeout(s.timer);
+      s.timer = setTimeout(function () {
+        if (session === s) quickFinish();
+      }, 850);
+      return;
+    }
     if (ok) {
       s.auto = true;
       clearTimeout(s.timer);
-      s.timer = setTimeout(next, 1100);
+      if (s.coopHold) {
+        s.timer = setTimeout(function () {
+          if (!session || session !== s) return;
+          s.coopHold = false;
+          if (s.won) return;
+          next();
+        }, 1400);
+      } else {
+        s.timer = setTimeout(next, 1100);
+      }
     }
+  }
+
+  function quickFinish() {
+    var s = session;
+    if (!s) return;
+    var cfg = s.cfg;
+    var res = { win: true, right: s.done, wrong: s.wrong };
+    closeQuiz();
+    if (cfg && cfg.onEnd) cfg.onEnd(res);
   }
 
   function finish(win) {
     var s = session, cfg = s.cfg;
+    if (!s) return;
+    if (win) s.won = true;
+    s.coopHold = false;
     clearTimeout(s.timer);
     stopSpeedBar();
     el.qBody.classList.add('hidden');
@@ -1267,6 +1617,7 @@
     el.qFeedback.classList.add('hidden');
     el.qResult.innerHTML = '';
     el.qResult.classList.remove('hidden');
+    if (el.qClose) el.qClose.classList.add('hidden');
     add(el.qResult, 'div', 'res-title ' + (win ? 'good' : 'bad'), win ? (cfg.winText || '太棒了！') : '差一点点！');
     add(el.qResult, 'div', 'res-text', win ? (cfg.reward || '') : '别灰心，再试一次！答错的词已经记进错题本。');
     var row = add(el.qResult, 'div', 'res-btns');
@@ -1278,7 +1629,12 @@
       api.sfx('win');
     } else {
       add(row, 'button', 'btn', '再挑战').onclick = function () {
+        var before = session;
+        if (cfg.boss && api.onBossRetry) api.onBossRetry(cfg);
+        if (!session || session !== before) return;
         s.done = 0; s.wrong = 0; s.hearts = cfg.hearts || 0;
+        s.won = false;
+        s.coopHold = false;
         if (!cfg.coopBoss) {
           s.hp = s.maxHp;
           s.bossPhase = cfg.bossPhase || 1;
@@ -1302,6 +1658,7 @@
       stopSpeedBar();
     }
     session = null;
+    speakToken++;
     el.quiz.classList.add('hidden');
     var i = stack.indexOf('quiz');
     if (i >= 0) stack.splice(i, 1);
@@ -1310,9 +1667,27 @@
   }
   function leave() {
     if (!session) return;
-    var cfg = session.cfg;
+    var s = session, cfg = s.cfg;
+    if (s.won) {
+      var wonRes = { win: true, right: s.done, wrong: s.wrong };
+      closeQuiz();
+      cfg.onEnd(wonRes);
+      return;
+    }
+    var resultOpen = el.qResult && !el.qResult.classList.contains('hidden');
+    if (!resultOpen && cfg.boss && !cfg.coopBoss && s.hp < s.maxHp) {
+      UI.confirm('现在撤退会让怪盗恢复体力，确定离开吗？', '撤退', function () {
+        if (!session) return;
+        var c = session.cfg;
+        var right = session.done, wrong = session.wrong;
+        closeQuiz();
+        c.onEnd({ win: false, left: true, right: right, wrong: wrong });
+      });
+      return;
+    }
+    var right = s.done, wrong = s.wrong;
     closeQuiz();
-    cfg.onEnd({ win: false, left: true });
+    cfg.onEnd({ win: false, left: true, right: right, wrong: wrong });
   }
 
   UI.current = function () { return session ? session.q : null; };
@@ -1449,7 +1824,42 @@
 
   /* ---------- 帮助 / 结算 ---------- */
   UI.openHelp = function () { open('help'); };
+  function awardLabel(a) {
+    if (a == null) return '';
+    if (typeof a === 'string') return a;
+    if (a.text) return String(a.text);
+    if (a.label) return String(a.label);
+    var icon = a.icon ? (a.icon + ' ') : '';
+    var title = a.title || a.award || '';
+    var who = a.who || a.player || a.playerName || '';
+    if (!title && a.name) title = a.name;
+    else if (title && a.name && !who) who = a.name;
+    var core = title || '';
+    if (who && core && core !== who) core = core + ' · ' + who;
+    else if (who && !core) core = who;
+    return (icon + core).replace(/^\s+|\s+$/g, '');
+  }
+  function renderAwards(list) {
+    if (!el.wAwards) return;
+    el.wAwards.innerHTML = '';
+    (list || []).forEach(function (a) {
+      var label = awardLabel(a);
+      if (label) add(el.wAwards, 'span', 'w-award', label);
+    });
+    el.wAwards.classList.toggle('hidden', !el.wAwards.childNodes.length);
+  }
+  function applyWinHost(isHost) {
+    if (!el.wLobby) return;
+    el.wLobby.classList.remove('hidden');
+    el.wLobby.disabled = !isHost;
+    el.wLobby.textContent = isHost ? '🔄 返回房间大厅' : '⏳ 等待房主开下一局';
+    if (el.wRematch) {
+      el.wRematch.classList.toggle('hidden', !isHost);
+      el.wRematch.disabled = !isHost;
+    }
+  }
   UI.openWin = function (r) {
+    lastWinData = r;
     var isMp = !!(r.leaderboard && r.leaderboard.length);
 
     /* 侦探评级印章 */
@@ -1477,6 +1887,8 @@
       el.wMedals.classList.add('hidden');
     }
 
+    renderAwards(r.awards);
+
     if (isMp) {
       el.wP.textContent = r.headline || '侦探小队成功抓住了怪盗，全员脱险！';
       el.wBoard.innerHTML = '';
@@ -1492,15 +1904,14 @@
         add(d, 'span', 'w-rank-meta', '💎' + row.gems + ' · 🎩' + row.bossHits + '击 · 🎯' + row.acc + '%' + comboPart);
       });
       el.wBoard.classList.remove('hidden');
-      el.wLobby.classList.remove('hidden');
-      el.wLobby.disabled = !r.isHost;
-      el.wLobby.textContent = r.isHost ? '🔄 返回房间大厅' : '⏳ 等待房主开下一局';
+      applyWinHost(!!r.isHost);
       el.wAgain.classList.add('hidden');
     } else {
       el.wP.textContent = r.gems >= r.gemTotal ? '怪盗被抓住了，单词宝石全部找回！'
         : '怪盗被抓住了！地图里还藏着 ' + (r.gemTotal - r.gems) + ' 颗宝石，下次把它们全找回来吧';
       el.wBoard.classList.add('hidden');
       el.wLobby.classList.add('hidden');
+      if (el.wRematch) el.wRematch.classList.add('hidden');
       el.wAgain.classList.remove('hidden');
     }
 
@@ -1530,6 +1941,15 @@
     });
     el.wPractice.classList.toggle('hidden', !wrongList.length);
     open('win');
+  };
+  UI.updateWinHost = function (isHost) {
+    if (lastWinData) lastWinData.isHost = !!isHost;
+    if (!el.win || el.win.classList.contains('hidden')) return;
+    if (!lastWinData || !lastWinData.leaderboard || !lastWinData.leaderboard.length) return;
+    applyWinHost(!!isHost);
+  };
+  UI.reopenWin = function () {
+    if (lastWinData) UI.openWin(lastWinData);
   };
 
   EG.UI = UI;

@@ -17,6 +17,8 @@
     <span class="pill combo-pill hidden" id="hud-combo" title="答题连击">🔥 ×2</span>
     <div class="buffs hidden" id="hud-buffs" aria-label="当前增益"></div>
     <span class="pill mp-pill hidden" id="hud-room" title="联机房间"></span>
+    <span class="pill mut-pill hidden" id="hud-mutator" title="当前玩法规则"></span>
+    <span class="pill ping-pill hidden" id="hud-ping" title="联机延迟"></span>
   </div>
   <div class="hud-c"><span class="pill" id="hud-obj"></span></div>
   <div class="hud-r">
@@ -29,12 +31,14 @@
     <button class="ibtn" id="btn-help" title="玩法说明">❓</button>
   </div>
 </div>
+<div id="reconnect-bar" class="reconnect-bar hidden" role="alert"></div>
 <div id="hud-peers" class="peers hidden"></div>
 <div id="onboard-tip" class="onboard-tip hidden" role="status" title="点击关闭提示">
   <span class="ob-ico">🧭</span>
   <span id="onboard-text" class="ob-text"></span>
   <span class="ob-x" aria-hidden="true">✕</span>
 </div>
+<button id="emote-toggle" class="emote-toggle hidden" type="button" title="快捷信号" aria-expanded="false" aria-controls="emote-bar">📣</button>
 <div id="emote-bar" class="emote-bar hidden">
   <button class="ebtn" data-icon="📍" data-text="来这里！">📍 来这里</button>
   <button class="ebtn" data-icon="🆘" data-text="来帮忙！">🆘 帮忙</button>
@@ -142,8 +146,11 @@
         <div id="q-kind" class="q-kind"></div>
         <div id="q-stars" class="q-stars" title="单词掌握度"></div>
       </div>
-      <div id="q-speed-track" class="q-speed-track" title="3.5 秒内答对可触发秒答奖励">
-        <div id="q-speed-fill" class="q-speed-fill"></div>
+      <div id="q-speed-wrap" class="q-speed-wrap">
+        <div id="q-speed-lbl" class="q-speed-lbl">⚡ 速答奖励</div>
+        <div id="q-speed-track" class="q-speed-track" title="限时内答对有速答奖励，超时仍可慢慢答，答对一样算过关">
+          <div id="q-speed-fill" class="q-speed-fill"></div>
+        </div>
       </div>
       <div id="q-prompt" class="q-prompt"></div>
       <div id="q-sub" class="q-sub"></div>
@@ -248,27 +255,30 @@
       <ul>
         <li>💎 <b>单词宝石</b>：走过去即可拾取，答对 1 题到手。</li>
         <li>🚪 <b>铁门 &amp; 📦 宝箱</b>：铁门答对解锁新区域；宝箱答对 2 题得 2 颗宝石 + 1 张提示卡。</li>
-        <li>🥷 <b>潜行偷袭小兵</b>：小兵会沿路线巡逻并投射警戒视野。正面撞见需连答 3 题；<b>绕到背后偷袭仅需答对 2 题</b>！</li>
+        <li>🥷 <b>潜行偷袭小兵</b>：小兵沿路线巡逻并投下警戒视野。正面被发现要连答 3 题；<b>绕到背后、对方还没盯上你时偷袭只要答对 2 题</b>！</li>
         <li>🌀 <b>空间传送阵</b>：踩上发光阵法可瞬间传送至配对阵点，快速绕路或包抄怪盗。</li>
-        <li>🎁 <b>冒险道具</b>：🛡️ <b>护盾</b>（抵挡 1 次答错扣心）、📡 <b>雷达</b>（临时扩大视野并标记全图宝物）、⚡ <b>疾风靴</b>（短时大幅提速）。</li>
-        <li>🎩 <b>怪盗 Boss</b>：集齐所需宝石打开最终大门，半血后会进入二阶段暴走；打败他后返回出口即可通关！</li>
+        <li>🎁 <b>冒险道具</b>：🛡️ <b>护盾</b>（抵挡 1 次答错扣心，而且<b>不会打断连击</b>）、📡 <b>雷达</b>（临时扩大视野并标记全图宝物）、⚡ <b>疾风靴</b>（短时大幅提速）。</li>
+        <li>🎩 <b>怪盗 Boss</b>：集齐所需宝石打开最终大门。半血后进入二阶段暴走，题会更活。打败他后返回出口即可通关；没打过可以点「再挑战」。</li>
       </ul>
       <h4>操作与主动技能</h4>
       <ul>
-        <li>电脑：<span class="kbd">方向键</span> / <span class="kbd">WASD</span> 移动，<span class="kbd">Shift</span> <b>疾跑</b>冲刺，<span class="kbd">Q</span> <b>提灯探照</b>（照亮大范围并闪光提示附近宝物），<span class="kbd">空格</span> / <span class="kbd">E</span> 互动，也可直接点地面行走。</li>
-        <li>手机 / 平板：在<b>左半屏拖拽</b>会出现虚拟摇杆自由走位，也可直接点地面/目标前往；右下角可点「疾跑」「探照」「互动」。</li>
-        <li>答题时：<span class="kbd">1</span>–<span class="kbd">4</span> 选答案，拼写题直接敲字母，<span class="kbd">Enter</span> 继续。</li>
+        <li>电脑：<span class="kbd">方向键</span> / <span class="kbd">WASD</span> 移动，<span class="kbd">Shift</span> <b>疾跑</b>冲刺（冲得更快，冲刺途中更容易从警戒里溜过去），<span class="kbd">Q</span> <b>提灯探照</b>（照亮一大片，并闪光晃晕附近小兵），<span class="kbd">空格</span> / <span class="kbd">E</span> 互动，也可直接点地面行走。</li>
+        <li>手机 / 平板：在<b>左下角拖拽</b>会出现虚拟摇杆自由走位（这块区域留给摇杆），也可直接点地面/目标前往；右下角可点「疾跑」「探照」「互动」。联机快捷信号收在右上角的 📣 里。</li>
+        <li>答题时：<span class="kbd">1</span>–<span class="kbd">4</span> 选答案；归类题用 <span class="kbd">1</span>–<span class="kbd">6</span> 点选，凑够后按 <span class="kbd">Enter</span> 确认。拼写题直接敲字母，点已经填上的格子可以退回到那里，也可以点「清空」。<span class="kbd">R</span> 再听一遍发音，<span class="kbd">H</span> 用提示卡（拼写题改按 <span class="kbd">Tab</span>，免得字母被吃掉）。<span class="kbd">Enter</span> 继续。</li>
       </ul>
-      <h4>连击、暴击与勋章</h4>
+      <h4>连击、速答与勋章</h4>
       <ul>
-        <li>🔥 <b>灵感连击</b>：连续答对 3 题触发「灵感状态」，移速与视野双提升；3.5 秒内快速答对还可获得 <b>⚡ 秒答</b> 加成。</li>
-        <li>⚡ <b>怪盗暴击</b>：灵感状态或秒答命中怪盗可触发 <b>2 倍暴击伤害</b>，一击削减 2 格血量！</li>
-        <li>🏅 <b>评级与勋章</b>：通关将评定 <b>S / A / B / C</b> 侦探等级，并累计解锁 8 枚荣誉勋章（主菜单「勋章」可随时查看）。</li>
+        <li>🔥 <b>灵感连击</b>：连续答对会累积连击，满 3 次进入「灵感状态」，移速与视野一起变好。</li>
+        <li>⚡ <b>速答奖励</b>：每题上方的彩条是奖励窗口，不是失败倒计时。窗口按题型和单词长短自动放宽，长单词拼写尤其充裕；听音题会先留出听发音的时间。窗口内答对有加成（非 Boss 还会让技能冷却减少 1.5 秒）。时间走完会变成「慢慢想，不限时」，<b>答对仍然算过关</b>。</li>
+        <li>⚡ <b>怪盗暴击</b>：连击到达 3 的倍数（3、6、9…）时，下一题答对<b>必定暴击</b>；其他灵感连击只要赶在速答窗口内答对也会暴击。暴击一次削掉 2 格血。徽章会提前告诉你是「下题必暴击」还是「速答可暴击」。</li>
+        <li>🏅 <b>评级与勋章</b>：通关将评定 <b>S / A / B / C</b> 侦探等级，并累计解锁荣誉勋章（主菜单「勋章」可随时查看）。联机结算还会亮出本局称号，比如寻宝王、怪盗克星、连击大师。</li>
       </ul>
       <h4>关卡、规则与多人联机</h4>
       <ul>
-        <li>🗺️ <b>4 张地图 + 4 种规则</b>：支持「经典疯人院」「迷雾古堡」「暗夜钟楼」「怪盗随机迷宫」，可自由搭配「标准冒险 / 宝箱狂欢 / 暗影潜行 / 极速夺宝」。</li>
-        <li>👥 <b>2~4 人同图联机</b>：支持「合作探险」与「竞速夺宝」（本地运行 <code>node server.js</code>）。点快捷信号 <span class="kbd">📍</span>/<span class="kbd">🆘</span> 会发出全员可见的地图雷达标，点队友旁的 <span class="kbd">💖</span> 可为同伴加油（竞速模式还会赠出 1 张提示卡）！</li>
+        <li>🗺️ <b>4 张地图 + 4 种规则</b>：支持「经典疯人院」「迷雾古堡」「暗夜钟楼」「怪盗随机迷宫」，可自由搭配「标准冒险 / 宝箱狂欢 / 暗影潜行 / 极速夺宝」。局内顶部会标出当前规则。</li>
+        <li>👥 <b>2~4 人同图联机</b>：支持「合作探险」与「竞速夺宝」（本地运行 <code>node server.js</code>）。大厅里可以换自己的蛋仔配色；房主能锁定房间、把房主交给同伴，或把人请出房间。结算后房主可以返回大厅，或直接再来一局。</li>
+        <li>📡 <b>掉线重连</b>：网络抖一下会出现顶部「重连中」提示，队友名字旁也会标出重连，不会突然从画面里消失。右上角圆点是延迟：绿色顺畅、黄色有点慢、红色比较卡。</li>
+        <li>点快捷信号 <span class="kbd">📍</span>/<span class="kbd">🆘</span> 会发出全员可见的地图雷达标，点队友旁的 <span class="kbd">💖</span> 可为同伴加油（竞速模式还会赠出 1 张提示卡）！</li>
       </ul>
     </div>
   </div>
@@ -280,12 +290,14 @@
     <h3>🎉 任务完成！</h3>
     <div class="win-p" id="w-p">怪盗被抓住了，单词宝石全部找回！</div>
     <div id="w-medals" class="w-medals hidden"></div>
+    <div id="w-awards" class="w-awards hidden"></div>
     <div id="w-board" class="w-board hidden"></div>
     <div id="w-stats" class="w-stats"></div>
     <div class="win-sub">还需要多练的词（点一下听发音）</div>
     <div id="w-list" class="w-list"></div>
     <div class="res-btns">
       <button id="w-lobby" class="btn small alt hidden">🔄 返回房间大厅</button>
+      <button id="w-rematch" class="btn small hidden">⚡ 直接再来一局</button>
       <button id="w-practice" class="btn small alt">练习错题</button>
       <button id="w-again" class="btn small">再玩一次</button>
       <button id="w-close" class="btn small ghost">回到主菜单</button>
@@ -336,6 +348,10 @@
           <button id="mp-leave" class="btn small ghost">🚪 退出房间</button>
         </div>
       </div>
+      <div class="lobby-skin-row">
+        <span class="cfg-k">我的配色</span>
+        <div id="mp-lobby-skins" class="skin-row compact"></div>
+      </div>
       <div id="mp-players" class="player-grid"></div>
       <div class="lobby-cfg">
         <div class="cfg-row">
@@ -360,6 +376,7 @@
         </div>
         <div id="mp-mutator-desc" class="mp-mut-desc"></div>
         <label class="chk mp-chk"><input type="checkbox" id="mp-shared-books"> 统一使用房主词库（不勾则各自用自己的词库）</label>
+        <label class="chk mp-chk"><input type="checkbox" id="mp-lock"> 锁定房间（禁止陌生人中途加入）</label>
       </div>
       <div id="mp-lobby-tip" class="lobby-tip"></div>
       <div class="res-btns">
