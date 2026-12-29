@@ -4,6 +4,19 @@
 
 单人模式不需要 Node.js 也能玩。`index.html` 用相对路径引用 `css/` 和 `js/`，双击即可用浏览器打开，脚本、样式、程序化音频与词库全部在本地，不用联网下载资源。英语发音走设备的语音合成（朗读时自动轻压背景音乐音量）；这台设备没有英语声音时，听力题不会出现。学习记录、单人冒险进度、生涯档案与新手引导存在当前浏览器的 `localStorage` 里（键名 `egg-detective-words-v1`、`egg-detective-profile-v1`、`egg-detective-save-v1`、`egg-detective-cfg-v1`、`egg-detective-mp-v1`、`egg-detective-onboard-v1`）。
 
+## 运行一览
+
+下面是游戏实机录下的几段动图。规则、地图、道具和操作的完整说明在 [玩法全攻略](guide.html)。
+
+<p>
+  <img src="guide-assets/01-explore-skills.gif" width="49%" alt="迷雾探索：Shift 疾跑与 Q 提灯探照">
+  <img src="guide-assets/04-quiz-spell.gif" width="49%" alt="长单词拼写与自适应计时">
+</p>
+<p>
+  <img src="guide-assets/03-stealth-ambush.gif" width="49%" alt="巡逻小兵警戒视野与潜行遭遇">
+  <img src="guide-assets/06-multiplayer.gif" width="49%" alt="多人联机：声呐标点与队友应援">
+</p>
+
 ## 多人联机启动方式
 
 内置零外部依赖的 Node.js HTTP + WebSocket 房间服务器（无需 `npm install`）：
