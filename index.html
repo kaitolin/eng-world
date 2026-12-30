@@ -47,6 +47,11 @@
 </div>
 <canvas id="minimap" class="hidden" width="420" height="216"></canvas>
 <div id="skill-bar" class="skill-bar hidden" aria-label="主动技能">
+  <button id="btn-carry" class="skill-btn hidden" title="背起或放下伙伴 (R)">
+    <span class="sk-ico">🛟</span>
+    <span class="sk-lbl">背起</span>
+    <span class="sk-key">R</span>
+  </button>
   <button id="btn-dash" class="skill-btn" title="疾跑冲刺 (Shift)">
     <span class="sk-ico">⚡</span>
     <span class="sk-lbl">疾跑</span>
@@ -276,7 +281,9 @@
       <h4>关卡、规则与多人联机</h4>
       <ul>
         <li>🗺️ <b>4 张地图 + 4 种规则</b>：支持「经典疯人院」「迷雾古堡」「暗夜钟楼」「怪盗随机迷宫」，可自由搭配「标准冒险 / 宝箱狂欢 / 暗影潜行 / 极速夺宝」。局内顶部会标出当前规则。</li>
-        <li>👥 <b>2~4 人同图联机</b>：支持「合作探险」与「竞速夺宝」（本地运行 <code>node server.js</code>）。大厅里可以换自己的蛋仔配色；房主能锁定房间、把房主交给同伴，或把人请出房间。结算后房主可以返回大厅，或直接再来一局。</li>
+        <li>👥 <b>2~4 人同图联机</b>支持「合作探险」「生死营救」和「竞速夺宝」（本地运行 <code>node server.js</code>）。大厅里可以换蛋仔配色，房主能锁定房间、移交房主或请出同伴。结算后可以返回大厅，或直接再来一局。</li>
+        <li>🛟 <b>生死营救</b>每人 5 心，被抓、战斗答错或被红圈击中扣 1 心，开宝箱回 2 心。怪盗出招时跑出红圈，半血后小心第二波！回到怪盗身边继续答题。</li>
+        <li>🩹 <b>救援与撤离</b>倒地时限依次为 30、20、10 秒。靠近伙伴按 <b>E / 空格 / 救援</b>守住 3 秒可救起。按 <b>R / 背起</b>带人转移，移速降低 30%，倒计时继续。再按 R 放下或按 E 救援。超时变幽灵，队友在出生点答对 3 题可复活你，全队共 2 次。全倒则失败，击败怪盗后 120 秒内全员到出口才算通关。</li>
         <li>📡 <b>掉线重连</b>：网络抖一下会出现顶部「重连中」提示，队友名字旁也会标出重连，不会突然从画面里消失。右上角圆点是延迟：绿色顺畅、黄色有点慢、红色比较卡。</li>
         <li>点快捷信号 <span class="kbd">📍</span>/<span class="kbd">🆘</span> 会发出全员可见的地图雷达标，点队友旁的 <span class="kbd">💖</span> 可为同伴加油（竞速模式还会赠出 1 张提示卡）！</li>
       </ul>
@@ -358,9 +365,11 @@
           <span class="cfg-k">模式</span>
           <div id="mp-mode" class="seg">
             <button data-mode="coop">🤝 合作探险</button>
+            <button data-mode="rescue">🛟 生死营救</button>
             <button data-mode="versus">🏆 竞速夺宝</button>
           </div>
         </div>
+        <div id="mp-rescue" class="hidden">❤️ 每人 5 心，被抓、战斗答错或没躲开红圈都会受伤。靠近伤员可救援 3 秒，或先背到安全处。队友能在出生点答题复活幽灵。击败怪盗后 120 秒内全员撤离！</div>
         <div class="cfg-row">
           <span class="cfg-k">地图</span>
           <div id="mp-levels" class="seg mp-level-seg"></div>

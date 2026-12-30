@@ -4,7 +4,7 @@
   'use strict';
   var EG = window.EG, S = EG.sketch, Q = EG.Quiz, Net = EG.Net;
   var UI = {};
-  var el = {}, api = null, session = null, stack = [];
+  var el = {}, api = null, session = null, pausedBoss = null, stack = [];
   var toastTimer = 0, bannerTimer = 0, confirmCb = null;
   var bookTab = 'all', bookList = [];
   var mpProfile = null, mpView = 'entry';
@@ -78,7 +78,7 @@
     api = gameApi;
     ['hud', 'hud-gems', 'hud-hints', 'hud-combo', 'hud-buffs', 'hud-obj', 'hud-room', 'hud-mutator', 'hud-ping', 'hud-peers',
       'reconnect-bar', 'onboard-tip', 'onboard-text', 'emote-toggle', 'emote-bar', 'skill-bar', 'btn-dash', 'dash-cd', 'btn-flare', 'flare-cd',
-      'btn-home', 'btn-leave-room', 'btn-book', 'btn-music', 'btn-sound', 'btn-set', 'btn-help', 'btn-act', 'minimap',
+      'btn-home', 'btn-leave-room', 'btn-book', 'btn-music', 'btn-sound', 'btn-set', 'btn-help', 'btn-act', 'btn-carry', 'minimap',
       'banner', 'toast', 'loading', 'load-fill',
       'title', 'title-art', 't-new', 't-mp', 't-continue', 't-continue-meta', 't-book', 't-profile', 't-set', 't-help',
       'setup', 'st-back', 'st-levels', 'st-seed-row', 'st-seed-label', 'st-seed-roll',
@@ -95,7 +95,7 @@
       'help', 'h-close',
       'win', 'w-grade', 'w-p', 'w-medals', 'w-awards', 'w-board', 'w-stats', 'w-list', 'w-lobby', 'w-rematch', 'w-practice', 'w-again', 'w-close',
       'mp', 'mp-title', 'mp-close', 'mp-entry', 'mp-avatar', 'mp-name', 'mp-skins', 'mp-create', 'mp-code', 'mp-join',
-      'mp-err', 'mp-lobby', 'mp-room-code', 'mp-copy', 'mp-leave', 'mp-players', 'mp-mode', 'mp-levels',
+      'mp-err', 'mp-lobby', 'mp-room-code', 'mp-copy', 'mp-leave', 'mp-players', 'mp-mode', 'mp-rescue', 'mp-levels',
       'mp-seed-wrap', 'mp-seed-val', 'mp-seed-roll', 'mp-mutators', 'mp-mutator-desc', 'mp-shared-books', 'mp-lock',
       'mp-lobby-skins', 'mp-lobby-tip', 'mp-ready', 'mp-start',
       'confirm', 'c-text', 'c-yes', 'c-no'].forEach(function (id) { el[key(id)] = $(id); });
@@ -276,6 +276,7 @@
     el.btnSet.onclick = function () { UI.openSet(); };
     el.btnHelp.onclick = function () { UI.openHelp(); };
     el.btnAct.onclick = function () { api.act(); };
+    el.btnCarry.onclick = function () { api.carry(); };
     el.btnDash.onclick = function () { if (api.useDash) api.useDash(); };
     el.btnFlare.onclick = function () { if (api.useFlare) api.useFlare(); };
     el.onboardTip.onclick = function () {
@@ -617,6 +618,9 @@
   };
   UI.hideTitle = function (isMp) {
     inGame = true;
+    pausedBoss = null;
+    el.btnCarry.classList.add('hidden');
+    el.btnDash.classList.remove('hidden');
     if (session) {
       clearTimeout(session.timer);
       stopSpeedBar();
@@ -637,10 +641,15 @@
     el.minimap.classList.remove('hidden');
     el.skillBar.classList.remove('hidden');
     el.btnAct.classList.remove('hidden');
+    el.btnAct.classList.remove('rescue');
+    el.btnAct.textContent = '互动';
+    el.hudRoom.classList.remove('urgent');
     el.hudRoom.classList.toggle('hidden', !isMp);
     el.btnHome.classList.toggle('hidden', !!isMp);
     el.btnLeaveRoom.classList.toggle('hidden', !isMp);
     el.hudPeers.classList.toggle('hidden', !isMp);
+    el.hudPeers.classList.toggle('rescue', !!(isMp && Net.room.world.rescue));
+    el.hud.classList.toggle('rescue', !!(isMp && Net.room.world.rescue));
     el.emoteBar.classList.toggle('hidden', !isMp);
     el.emoteBar.classList.remove('open');
     if (el.emoteToggle) {
@@ -725,6 +734,18 @@
       el.hudHints.textContent = '💡 ' + d.hints;
     }
     if (el.hudObj.textContent !== d.obj) el.hudObj.textContent = d.obj;
+    el.hudObj.classList.toggle('danger', !!d.danger);
+    if (d.life) {
+      var action = d.action || '互动';
+      if (el.btnAct.textContent !== action) el.btnAct.textContent = action;
+      el.btnAct.classList.toggle('rescue', !!d.action && !!d.life.hp);
+      el.btnCarry.classList.toggle('hidden', !d.life.carrying && !d.canCarry);
+      var label = el.btnCarry.querySelector('.sk-lbl'), carryText = d.life.carrying ? '放下' : '背起';
+      if (label.textContent !== carryText) label.textContent = carryText;
+      el.btnDash.classList.toggle('hidden', !!d.life.carrying);
+      el.hudRoom.classList.toggle('urgent', d.urgent);
+      el.skillBar.classList.toggle('hidden', !d.life.hp || d.life.safe);
+    }
     if (d.roomText != null && el.hudRoom.textContent !== d.roomText) {
       el.hudRoom.textContent = d.roomText;
     }
@@ -838,7 +859,12 @@
       var st = p.status === 'boss' ? '🎩' : (p.status === 'quiz' ? '💭' : '');
       var isMe = p.id === selfId;
       var meta = offline ? '📡 重连中…' : ('💎' + (p.gems || 0) + (st ? ' ' + st : ''));
-      html += '<div class="peer-chip' + (isMe ? ' me' : '') + (offline ? ' offline' : '') + '">' +
+      var r = m === 'rescue' && Net.room.world.rescue, life = r && r.lives[p.id];
+      if (life && !offline) {
+        meta = life.safe ? '🚪 已到达' : life.hp ? '❤️ ' + life.hp + '/5' + (life.aid ? ' 🩹' : life.carrying ? ' 🛟' : st) :
+          (life.downUntil ? (life.carriedBy ? '🛟 ' : '🆘 ') + Math.max(0, Math.ceil((life.downUntil - Net.serverNow()) / 1000)) + '秒' : '👻 幽灵');
+      }
+      html += '<div class="peer-chip' + (isMe ? ' me' : '') + (offline ? ' offline' : '') + (life && life.hp <= 1 ? ' danger' : '') + '">' +
         '<span class="peer-dot" style="background:' + sk.body + '"></span>' +
         '<span class="peer-name">' + (p.isHost ? '👑' : '') + esc(p.name) + '</span>' +
         '<span class="peer-meta">' + meta + '</span>' +
@@ -962,6 +988,7 @@
 
     var cfg = room.config || {};
     var mBtns = el.mpMode.querySelectorAll('button');
+    el.mpRescue.classList.toggle('hidden', cfg.mode !== 'rescue');
     for (i = 0; i < mBtns.length; i++) {
       mBtns[i].classList.toggle('on', mBtns[i].getAttribute('data-mode') === cfg.mode);
       mBtns[i].disabled = !isHost;
@@ -1025,7 +1052,8 @@
   /* cfg: icon, title, need, hearts(0=不限), kinds[], words[], tier, ambush, boss, coopBoss, bossHp, bossMaxHp,
    *      bossPhase, entityId, reward, winText, onEnd(result) */
   UI.encounter = function (cfg) {
-    session = {
+    var resume = cfg.coopBoss && cfg.combat && pausedBoss;
+    session = resume || {
       cfg: cfg,
       need: cfg.coopBoss ? 999 : cfg.need,
       done: 0, wrong: 0, hearts: cfg.hearts || 0,
@@ -1036,6 +1064,7 @@
       timer: 0, raf: 0, last: 0, qStart: 0, bossNote: '',
       won: false, speedLimitMs: 3500, coopHold: false
     };
+    pausedBoss = null;
     var card = el.quiz.querySelector('.quiz-card');
     if (card) {
       card.classList.remove('shake', 'crit-pop', 'pop-in');
@@ -1044,6 +1073,17 @@
     }
     el.quiz.classList.remove('hidden');
     if (stack.indexOf('quiz') < 0) stack.push('quiz');
+    if (resume) {
+      session.cfg = cfg;
+      session.hp = cfg.bossHp;
+      session.bossPhase = cfg.bossPhase;
+      session.bossNote = '';
+      renderHeaderState();
+      startSpeedBar(session.elapsed);
+      if (session.q.kind === 'listen') Q.speak(session.q.speak);
+      blur();
+      return;
+    }
     resetView();
     next();
   };
@@ -1055,7 +1095,8 @@
     el.qBossFill.style.width = pct + '%';
     el.qBossText.textContent = (s.bossPhase >= 2 ? '💢 暴走怪盗 ' : '怪盗 ') + s.hp + ' / ' + s.maxHp;
     el.qBoss.classList.toggle('phase2', s.bossPhase >= 2);
-    var note = s.bossNote || (s.cfg.coopBoss ? '所有进入院长室的伙伴可同时答题扣减怪盗血量！' : '');
+    var note = s.bossNote || (s.cfg.combat ? '怪盗出招会暂停答题，躲开红圈再靠近。半血后连攻两次！' :
+      s.cfg.coopBoss ? '所有进入院长室的伙伴可同时答题扣减怪盗血量！' : '');
     el.qBossNote.textContent = note;
     el.qBossNote.classList.toggle('phase2', s.bossPhase >= 2 && !!s.bossNote);
     el.qBossNote.classList.toggle('hidden', !note);
@@ -1089,7 +1130,17 @@
     }
   };
 
+  UI.pauseBoss = function () {
+    if (!session || !session.cfg.coopBoss) return;
+    if (!session.locked) {
+      pausedBoss = session;
+      session.elapsed = nowMs() - session.qStart;
+    }
+    closeQuiz();
+  };
+
   UI.forceCloseQuiz = function () {
+    pausedBoss = null;
     if (!session) return;
     closeQuiz();
   };
@@ -1118,14 +1169,14 @@
     }
     return '⚡ 速答奖励 ' + (Math.max(0, remMs) / 1000).toFixed(1) + 's';
   }
-  function startSpeedBar() {
+  function startSpeedBar(elapsed) {
     stopSpeedBar();
     var s = session;
     if (!s || !el.qSpeedFill) return;
     var q = s.q;
     var limitMs = questionLimitMs(q);
     s.speedLimitMs = limitMs;
-    s.qStart = nowMs();
+    s.qStart = nowMs() - (elapsed || 0);
     if (el.qSpeedWrap) el.qSpeedWrap.classList.remove('expired');
     el.qSpeedTrack.classList.remove('done');
     el.qSpeedFill.style.width = '100%';
@@ -1198,7 +1249,8 @@
       el.qDots.innerHTML = dots;
     }
     var hs = '';
-    if (cfg.hearts) for (i = 0; i < cfg.hearts; i++) hs += '<span class="' + (i < s.hearts ? '' : 'lost') + '">❤️</span>';
+    if (cfg.combat) hs = '❤️ ' + Net.room.world.rescue.lives[Net.selfId].hp + '/5';
+    else if (cfg.hearts) for (i = 0; i < cfg.hearts; i++) hs += '<span class="' + (i < s.hearts ? '' : 'lost') + '">❤️</span>';
     el.qHearts.innerHTML = hs;
     el.qBoss.classList.toggle('hidden', !cfg.boss);
     if (cfg.boss) renderBossBar();
@@ -1213,6 +1265,10 @@
     el.qNext.classList.add('hidden');
     if (el.qClose) el.qClose.classList.remove('hidden');
   }
+
+  UI.refreshLife = function () {
+    if (session && session.cfg.combat) renderHeaderState();
+  };
 
   function next() {
     var s = session;
@@ -1860,6 +1916,11 @@
   }
   UI.openWin = function (r) {
     lastWinData = r;
+    if (r.title) {
+      el.toast.classList.remove('show');
+      el.banner.classList.remove('show');
+    }
+    el.win.querySelector('h3').textContent = r.title || '🎉 任务完成！';
     var isMp = !!(r.leaderboard && r.leaderboard.length);
 
     /* 侦探评级印章 */
@@ -1901,7 +1962,9 @@
         dot.style.background = sk.body;
         add(d, 'span', '', row.name + (row.id === r.selfId ? '（我）' : ''));
         var comboPart = (row.maxCombo && row.maxCombo > 0) ? (' · 🔥×' + row.maxCombo) : '';
-        add(d, 'span', 'w-rank-meta', '💎' + row.gems + ' · 🎩' + row.bossHits + '击 · 🎯' + row.acc + '%' + comboPart);
+        var details = row.safe == null ? '💎' + row.gems + ' · 🎩' + row.bossHits + '击 · 🎯' + row.acc + '%' + comboPart
+          : (row.safe ? '已撤离' : '未撤离') + ' · 🩹救援 ' + row.rescues + ' · 🎯' + row.acc + '%';
+        add(d, 'span', 'w-rank-meta', details);
       });
       el.wBoard.classList.remove('hidden');
       applyWinHost(!!r.isHost);

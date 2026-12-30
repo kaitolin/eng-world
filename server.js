@@ -18,7 +18,7 @@ const RATE_WINDOW_MS = 1000;
 const RATE_MAX_PER_SEC = 150;
 const DEFAULT_RECONNECT_GRACE_MS = 25000;
 const VALID_SKINS = ['yellow', 'teal', 'pink', 'purple'];
-const VALID_MODES = ['coop', 'versus'];
+const VALID_MODES = ['coop', 'rescue', 'versus'];
 const VALID_LEVELS = ['asylum', 'manor', 'clockwork', 'random'];
 const VALID_MUTATORS = ['standard', 'treasure', 'stealth', 'blitz'];
 const VALID_MINION_STATES = ['spotted', 'lost', 'ambush'];
@@ -272,6 +272,7 @@ function createServer(options) {
         gates: w.gates.slice(),
         takenPowerups: w.takenPowerups.slice(),
         exitOpen: !!w.exitOpen,
+        rescue: w.rescue,
         locks: locks,
         explored: Array.from(room.exploredSet),
       },
@@ -387,6 +388,13 @@ function createServer(options) {
   }
 
   function releaseLocksOf(room, pid) {
+    const rescue = room.world.rescue;
+    if (rescue) {
+      dropCarry(rescue.lives, pid);
+      for (const [id, life] of Object.entries(rescue.lives)) {
+        if (life.aid && (id === pid || life.aid.id === pid)) delete life.aid;
+      }
+    }
     const released = [];
     for (const eid of Object.keys(room.world.locks)) {
       const lock = room.world.locks[eid];
@@ -407,6 +415,7 @@ function createServer(options) {
     if (player) clearGrace(player);
     releaseLocksOf(room, pid);
     room.players.delete(pid);
+    if (room.world.rescue) delete room.world.rescue.lives[pid];
     room.clients.delete(pid);
     room.joinOrder = room.joinOrder.filter((x) => x !== pid);
     if (room.players.size === 0) {
@@ -653,6 +662,10 @@ function createServer(options) {
       });
       return;
     }
+    if (room.config.mode === 'rescue' && room.phase === 'playing') {
+      send(client, { type: 'error', code: 'rescue_started', message: '营救已经开始，等下一局再加入吧' });
+      return;
+    }
     if (room.config.locked) {
       send(client, {
         type: 'error',
@@ -769,9 +782,21 @@ function createServer(options) {
       locks: {},
       spawns: cleanSpawns(msg.spawns),
     };
+    if (room.config.mode === 'rescue') {
+      const cfg = room.config;
+      const map = require('./js/map.js').parseMap(cfg.levelId, cfg.seed || 1001, { mutator: cfg.mutator });
+      room.world.spawns = map.spawns;
+      room.world.rescue = { lives: {}, left: 2, deadline: 0 };
+      room.world.boss = map.ents.find(e => e.type === 'boss');
+      room.world.exit = map.ents.find(e => e.type === 'exit');
+      room.world.supplies = map.ents.filter(e => e.type === 'chest' || e.type === 'powerup');
+    }
     room.exploredSet = new Set();
     const spawns = room.world.spawns;
     for (const p of room.players.values()) {
+      if (room.world.rescue) {
+        room.world.rescue.lives[p.id] = { hp: 5, shield: 0, downs: 0, downUntil: 0, protectedUntil: 0, rescues: 0, safe: false };
+      }
       p.gems = 0;
       p.hints = 0;
       p.right = 0;
@@ -798,6 +823,8 @@ function createServer(options) {
     const room = roomOf(client);
     if (!room || room.hostId !== client.playerId) return;
     room.phase = 'lobby';
+    delete room.world.rescue;
+    delete room.result;
     const old = Object.entries(room.world.locks);
     room.world.locks = {};
     for (const [eid, lock] of old) {
@@ -821,8 +848,19 @@ function createServer(options) {
     const x = Number(msg.x);
     const y = Number(msg.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const r = room.world.rescue;
+    if (r && r.lives[p.id].carriedBy) return;
+    if (r && r.attack && Date.now() >= r.attack.at) advanceRescue(room);
     p.x = x;
     p.y = y;
+    if (r && room.phase === 'playing') {
+      const life = r.lives[p.id];
+      if (life.safe && !near(p, room.world.exit)) {
+        life.safe = false;
+        publishRescue(room);
+      }
+      if (life.aid || life.downUntil) advanceRescue(room);
+    }
     p.hasMoved = true;
     p.flip = !!msg.flip;
     p.back = !!msg.back;
@@ -845,6 +883,7 @@ function createServer(options) {
     const buffs = cleanBuffs(msg.buffs);
     if (buffs) out.buffs = buffs;
     broadcast(room, out, p.id);
+    if (r && r.lives[p.id].carrying) moveRider(room, p);
   }
 
   function onExplore(client, msg) {
@@ -930,7 +969,7 @@ function createServer(options) {
       toId: target.id,
       toName: target.name,
       giftHint: gifted,
-      morale: room.config.mode === 'coop',
+      morale: room.config.mode !== 'versus',
       fromHints: sender.hints,
       toHints: target.hints,
       players: summaryStats(room),
@@ -963,11 +1002,18 @@ function createServer(options) {
       return;
     }
     pruneLocks(room);
-    if (room.phase !== 'playing') {
+    const r = room.world.rescue;
+    if (room.phase !== 'playing' || (r && (!r.lives[p.id].hp || r.lives[p.id].safe ||
+        (r.lives[p.id].carrying && !(kind === 'minion' && msg.caught)) ||
+        (r.attack && (kind === 'boss' || inArena(room.world, p)))))) {
       send(client, { type: 'lock_result', ok: false, reason: 'not_playing', entityId: entityId, reqId: reqId });
       return;
     }
     const w = room.world;
+    if (kind === 'altar' && !canRevive(room, p, entityId)) {
+      send(client, { type: 'lock_result', ok: false, reason: 'already_done', entityId, reqId });
+      return;
+    }
     const done = includesId(w.taken, entityId) || includesId(w.opened, entityId)
       || includesId(w.beaten, entityId) || includesId(w.gave, entityId)
       || includesId(w.gates, entityId) || includesId(w.takenPowerups, entityId)
@@ -977,6 +1023,7 @@ function createServer(options) {
       return;
     }
     if (kind === 'boss') {
+      if (r && !w.attackAt && inArena(w, p)) w.attackAt = Date.now() + 10000;
       p.status = 'boss';
       p.statusText = '激战怪盗 🎩';
       broadcast(room, statusEvent(p.id, p.status, p.statusText));
@@ -1005,6 +1052,17 @@ function createServer(options) {
       return;
     }
     const useKind = kind || 'gem';
+    if (r && kind === 'minion' && msg.caught && !lock) {
+      if (r.lives[p.id].carrying) {
+        dropCarry(r.lives, p.id);
+        publishRescue(room);
+      }
+      hurt(room, p);
+      if (!r.lives[p.id].hp) {
+        send(client, { type: 'lock_result', ok: false, reason: 'down', entityId, reqId });
+        return;
+      }
+    }
     w.locks[entityId] = { playerId: p.id, name: p.name, kind: useKind, since: Date.now() };
     p.status = 'quiz';
     p.statusText = '答题中 💭';
@@ -1054,6 +1112,11 @@ function createServer(options) {
       p.wrong += 1;
     }
     broadcast(room, { type: 'stats_update', players: summaryStats(room) });
+    if (room.world.rescue) {
+      const lock = Object.values(room.world.locks).find(l => l.playerId === p.id);
+      if (msg.ok && lock && lock.kind === 'altar') lock.right = (lock.right || 0) + 1;
+      if (!msg.ok && (p.status === 'boss' || (lock && lock.kind === 'minion'))) hurt(room, p);
+    }
   }
 
   function onBossHit(client, msg) {
@@ -1063,12 +1126,16 @@ function createServer(options) {
     if (!p) return;
     const w = room.world;
     const bossId = msg.entityId ? String(msg.entityId) : 'boss';
-    if (w.bossHp <= 0 || w.exitOpen || includesId(w.beaten, bossId)) return;
+    if (w.bossHp <= 0 || w.exitOpen || includesId(w.beaten, bossId) || (w.rescue && w.rescue.attack)) return;
     const crit = !!msg.crit;
     const damage = cleanBossDamage(msg.damage, crit);
     const combo = msg.combo != null ? cleanCombo(msg.combo) : 0;
     if (combo > p.maxCombo) p.maxCombo = combo;
     w.bossHp = Math.max(0, w.bossHp - damage);
+    // 每损失两点血提前出招，暴击也可能越过偶数血线。
+    if (w.attackAt && (damage === 2 || w.bossHp % 2 === 0)) {
+      w.attackAt = Math.min(w.attackAt, Date.now() + 900);
+    }
     p.bossHits += 1;
     let phaseChanged = false;
     if (w.bossPhase < 2 && w.bossHp > 0 && w.bossHp <= Math.ceil(w.bossMaxHp / 2)) {
@@ -1083,6 +1150,11 @@ function createServer(options) {
     if (defeated) {
       if (!includesId(w.beaten, bossId)) w.beaten.push(bossId);
       w.exitOpen = true;
+      if (w.rescue) {
+        delete w.attackAt;
+        w.rescue.deadline = Date.now() + 120000;
+        publishRescue(room);
+      }
       for (const pl of room.players.values()) {
         if (pl.status === 'boss') {
           pl.status = 'idle';
@@ -1127,6 +1199,25 @@ function createServer(options) {
     let changed = false;
     let gateId = null;
 
+    if (kind === 'altar') {
+      releaseLock(room, entityId, p.id);
+      setIdle(room, p);
+      if (lock && lock.kind === 'altar' && lock.right >= 3 && canRevive(room, p, entityId)) {
+        const target = room.players.get(entityId.slice(6));
+        w.rescue.left--;
+        target.x = w.spawns[0].x;
+        target.y = w.spawns[0].y;
+        target.hasMoved = true;
+        revive(room, p, target, 3);
+        publishRescue(room, target.id);
+      } else send(client, { type: 'error', message: '复活未完成，请回到祭坛查看队伍状态' });
+      return;
+    }
+    if (w.rescue && (kind === 'chest' || kind === 'powerup')) {
+      const item = w.supplies.find(e => e.type === kind && e.id === entityId);
+      if (!item) return;
+      if (kind === 'powerup') msg.power = item.power;
+    }
     if (kind === 'gem') {
       if (!includesId(w.taken, entityId)) {
         w.taken.push(entityId);
@@ -1211,6 +1302,12 @@ function createServer(options) {
     };
     if (msg.power != null) ev.power = String(msg.power).slice(0, 16);
     broadcast(room, ev);
+    if (w.rescue && (kind === 'chest' || (kind === 'powerup' && msg.power === 'shield'))) {
+      const life = w.rescue.lives[p.id];
+      if (kind === 'chest') life.hp = Math.min(5, life.hp + 2);
+      else life.shield = Math.min(2, life.shield + 1);
+      publishRescue(room);
+    }
   }
 
   function onUseHint(client, msg) {
@@ -1238,6 +1335,157 @@ function createServer(options) {
     }
   }
 
+  function near(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y) <= (b.type === 'exit' ? 0.75 : 1.55);
+  }
+
+  function publishRescue(room, respawnId) {
+    broadcast(room, { type: 'rescue_state', rescue: room.world.rescue, respawnId });
+  }
+
+  function hurt(room, p, batch) {
+    const life = room.world.rescue.lives[p.id];
+    const now = Date.now();
+    if (!life.hp || now < life.protectedUntil) return;
+    dropCarry(room.world.rescue.lives, p.id);
+    delete life.aid;
+    if (life.shield > 0) life.shield--;
+    else life.hp--;
+    if (!life.hp) {
+      life.downUntil = now + Math.max(1, 3 - life.downs) * 10000;
+      life.downs++;
+      releaseLocksOf(room, p.id);
+      setIdle(room, p);
+    }
+    if (!batch) {
+      publishRescue(room);
+      advanceRescue(room);
+    }
+  }
+
+  function canRevive(room, p, id) {
+    const w = room.world, r = w.rescue;
+    if (!r || !r.left || !id.startsWith('altar:') || !near(p, w.spawns[0])) return false;
+    const target = room.players.get(id.slice(6));
+    if (!target || target.offline) return false;
+    const life = r.lives[target.id];
+    return !life.hp && !life.downUntil;
+  }
+
+  function revive(room, p, target, hp) {
+    const lives = room.world.rescue.lives;
+    lives[p.id].rescues++;
+    Object.assign(lives[target.id], { hp, downUntil: 0, protectedUntil: Date.now() + 3000 });
+  }
+
+  function canAid(room, p, target, now) {
+    const lives = room.world.rescue.lives;
+    return target && !target.offline && !p.offline && p.status === 'idle' &&
+      lives[p.id].hp && !lives[p.id].safe && !lives[p.id].carrying && !lives[target.id].carriedBy &&
+      lives[target.id].downUntil > now && near(p, target);
+  }
+
+  function moveRider(room, p) {
+    const rider = room.players.get(room.world.rescue.lives[p.id].carrying);
+    Object.assign(rider, { x: p.x, y: p.y, zone: p.zone, moving: false, hasMoved: true });
+    broadcast(room, { type: 'player_move', id: rider.id, x: p.x, y: p.y, zone: p.zone, moving: false });
+  }
+
+  function dropCarry(lives, id) {
+    const carrier = lives[lives[id].carriedBy || id];
+    if (!carrier.carrying) return;
+    delete lives[carrier.carrying].carriedBy;
+    delete carrier.carrying;
+  }
+
+  function onAid(client, msg) {
+    const room = roomOf(client);
+    if (!room || room.phase !== 'playing' || !room.world.rescue) return;
+    const p = room.players.get(client.playerId), target = room.players.get(msg.targetId);
+    const lives = room.world.rescue.lives, now = Date.now();
+    if (msg.type === 'drop' && lives[p.id].carrying) {
+      dropCarry(lives, p.id);
+      return publishRescue(room);
+    }
+    if (!canAid(room, p, target, now) || lives[p.id].aid ||
+        Object.values(lives).some(l => l.aid && l.aid.id === target.id)) return;
+    if (msg.type === 'carry') {
+      lives[p.id].carrying = target.id;
+      lives[target.id].carriedBy = p.id;
+      publishRescue(room);
+      return moveRider(room, p);
+    }
+    if (msg.type !== 'aid') return;
+    lives[p.id].aid = { id: target.id, until: now + 3000 };
+    publishRescue(room);
+  }
+
+  function inArena(w, p) {
+    return Math.hypot(p.x - w.boss.x, p.y - w.boss.y) <= 5;
+  }
+
+  function advanceAttack(room, now) {
+    const w = room.world, r = w.rescue, attack = r.attack;
+    if (attack ? now < attack.at : !w.attackAt || now < w.attackAt) return;
+    const players = [...room.players.values()].filter(p =>
+      !p.offline && p.status !== 'quiz' && r.lives[p.id].hp && !r.lives[p.id].safe);
+    if (attack) {
+      delete r.attack;
+      for (const p of players) {
+        if (attack.marks.some(m => Math.hypot(p.x - m.x, p.y - m.y) <= attack.radius)) hurt(room, p, true);
+      }
+      w.attackAt = now + 10000;
+      if (!attack.follow) return publishRescue(room);
+    }
+    const targets = players.filter(p => r.lives[p.id].hp && inArena(w, p));
+    if (!targets.length) {
+      delete w.attackAt;
+      if (attack) publishRescue(room);
+      return;
+    }
+    for (const p of targets) if (p.status === 'boss') setIdle(room, p);
+    const shock = !attack && !!w.nextShock;
+    if (!attack) w.nextShock = !shock;
+    const duration = attack ? 2200 : 3000;
+    r.attack = {
+      kind: shock ? 'shock' : 'marks', radius: shock ? 2.4 : 1.35,
+      marks: (shock ? [w.boss] : targets).map(({ x, y }) => ({ x, y })),
+      at: now + duration, duration, follow: !attack && w.bossPhase === 2,
+    };
+    publishRescue(room);
+  }
+
+  function advanceRescue(room) {
+    const r = room.world.rescue;
+    if (!r || room.phase !== 'playing') return;
+    const now = Date.now(), lives = Object.values(r.lives);
+    advanceAttack(room, now);
+    if (r.deadline && now >= r.deadline) return finishMatch(room, null, 'timeout');
+    if (lives.every(l => !l.hp)) return finishMatch(room, null, 'wipe');
+    if (lives.every(l => l.safe)) return finishMatch(room, null, 'all');
+    if (!r.left && lives.some(l => l.safe) && lives.every(l => l.safe || (!l.hp && !l.downUntil))) {
+      return finishMatch(room, null, 'partial');
+    }
+    let changed = false;
+    for (const p of room.players.values()) {
+      const life = r.lives[p.id];
+      if (life.downUntil && now >= life.downUntil) {
+        dropCarry(r.lives, p.id);
+        life.downUntil = 0;
+        changed = true;
+      }
+      if (!life.aid) continue;
+      const target = room.players.get(life.aid.id);
+      if (canAid(room, p, target, now)) {
+        if (now < life.aid.until) continue;
+        revive(room, p, target, 1);
+      }
+      delete life.aid;
+      changed = true;
+    }
+    if (changed) publishRescue(room);
+  }
+
   function buildAwards(rows, exitById) {
     const awards = [];
     const topOf = function (key, min, id, icon, title) {
@@ -1257,9 +1505,11 @@ function createServer(options) {
       if (!r.right && !r.wrong) continue;
       if (!sharp || r.acc > sharp.acc) sharp = r;
     }
-    if (sharp) {
+    if (sharp && (exitById || sharp.right)) {
       awards.push({ id: 'sharpshooter', icon: '🎯', title: '神射手', playerId: sharp.id, name: sharp.name, value: sharp.acc });
     }
+    topOf('rescues', 1, 'medic', '💗', '救援之星');
+    if (!exitById) return awards;
     const exiter = rows.find((r) => r.id === exitById);
     awards.push({
       id: 'first_exit',
@@ -1277,6 +1527,19 @@ function createServer(options) {
     if (!room || room.phase !== 'playing' || !room.world.exitOpen) return;
     const p = room.players.get(client.playerId);
     if (!p) return;
+    const r = room.world.rescue;
+    if (r) {
+      if (Date.now() >= r.deadline) return advanceRescue(room);
+      if (p.status !== 'idle' || r.lives[p.id].aid || !near(p, room.world.exit)) return;
+      r.lives[p.id].safe = true;
+      publishRescue(room);
+      return advanceRescue(room);
+    }
+    finishMatch(room, p);
+  }
+
+  function finishMatch(room, p, outcome) {
+    const r = room.world.rescue;
     room.phase = 'finished';
     const staleLocks = Object.entries(room.world.locks);
     room.world.locks = {};
@@ -1303,6 +1566,8 @@ function createServer(options) {
         maxCombo: pl.maxCombo,
         acc: total ? Math.round((pl.right / total) * 100) : 0,
         score: pl.gems + pl.bossHits * 2,
+        rescues: r && r.lives[pl.id].rescues,
+        safe: r && r.lives[pl.id].safe,
         slot: pl.slot,
       };
     });
@@ -1322,18 +1587,23 @@ function createServer(options) {
       wrong: r.wrong,
       maxCombo: r.maxCombo,
       acc: r.acc,
+      rescues: r.rescues,
+      safe: r.safe,
       rank: i + 1,
     }));
-    broadcast(room, {
+    const result = {
       type: 'game_win',
-      byId: p.id,
-      byName: p.name,
+      outcome,
+      byId: p && p.id,
+      byName: p && p.name,
       mode: room.config.mode,
       elapsedSec: elapsedSec,
       teamGems: room.world.gems,
       leaderboard: leaderboard,
-      awards: buildAwards(rows, p.id),
-    });
+      awards: buildAwards(rows, p && p.id),
+    };
+    if (r) room.result = result;
+    broadcast(room, result);
   }
 
   function onKickPlayer(client, msg) {
@@ -1428,6 +1698,7 @@ function createServer(options) {
       serverNow: Date.now(),
       reconnected: true,
     });
+    if (room.phase === 'finished' && room.result) send(client, room.result);
     broadcast(room, { type: 'player_connection', playerId: p.id, name: p.name, offline: false }, pid);
     broadcast(room, {
       type: 'room_state',
@@ -1457,6 +1728,9 @@ function createServer(options) {
     complete_entity: onComplete,
     use_hint: onUseHint,
     trigger_exit: onTriggerExit,
+    aid: onAid,
+    carry: onAid,
+    drop: onAid,
     kick_player: onKickPlayer,
     transfer_host: onTransferHost,
     ping_rtt: onPingRtt,
@@ -1485,6 +1759,14 @@ function createServer(options) {
     }
     client.rateCount += 1;
     if (client.rateCount > RATE_MAX_PER_SEC) return;
+    const room = roomOf(client);
+    if (room && room.world.rescue) {
+      const life = room.world.rescue.lives[client.playerId];
+      if (room.phase !== 'playing' || !life.hp || life.safe || life.carrying) {
+        if (fn === onUseHint) return send(client, { type: 'hint_result', reqId: msg.reqId, ok: false });
+        if ([onAnswer, onBossHit, onComplete, onStatus, onTriggerExit, onMinionAlert].includes(fn)) return;
+      }
+    }
     try { fn(client, msg); } catch (e) { /* 业务异常不能打垮进程 */ }
   }
 
@@ -1866,6 +2148,11 @@ function createServer(options) {
   }, HEARTBEAT_MS);
   if (typeof timer.unref === 'function') timer.unref();
 
+  const rescueTimer = setInterval(() => {
+    for (const room of rooms.values()) advanceRescue(room);
+  }, 150);
+  rescueTimer.unref();
+
   const lockSweep = setInterval(() => {
     try {
       for (const room of [...rooms.values()]) pruneLocks(room);
@@ -1874,6 +2161,7 @@ function createServer(options) {
   if (typeof lockSweep.unref === 'function') lockSweep.unref();
 
   function clearAllGrace() {
+    clearInterval(rescueTimer);
     for (const room of rooms.values()) {
       for (const p of room.players.values()) clearGrace(p);
     }

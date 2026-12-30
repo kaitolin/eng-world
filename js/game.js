@@ -212,6 +212,19 @@
   }
   function isMp() { return !!(mpActive && Net && Net.inRoom()); }
   function mpMode() { return (Net && Net.room && Net.room.config && Net.room.config.mode) || 'coop'; }
+  function rescue() { return isMp() && Net.room.world.rescue; }
+  function myLife() { var r = rescue(); return r && r.lives[Net.selfId]; }
+  function inBlast(attack) {
+    return attack.marks.some(function (m) { return dist(m) <= attack.radius; });
+  }
+  function dodging() {
+    var r = rescue();
+    return r && r.attack && (dist(bossEnt()) <= 5 || inBlast(r.attack));
+  }
+  function inactive() {
+    var life = myLife();
+    return (mpActive && !isMp()) || (life && (!life.hp || life.safe));
+  }
   function lockKey(e) { return e.type === 'gate' ? e.gate.id : e.id; }
   function entTileIdx(e) {
     var tx = e.type === 'minion' ? Math.max(0, Math.min(map.w - 1, Math.floor(e.x))) : e.tx;
@@ -243,7 +256,7 @@
     };
   }
   function writeSave() {
-    if (isMp() || state === 'loading' || state === 'title' || state === 'win') return;
+    if (mpActive || state === 'loading' || state === 'title' || state === 'win') return;
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot())); } catch (e) { /* 忽略 */ }
   }
   function readSave() {
@@ -582,7 +595,11 @@
     }
     return false;
   }
-  function hits(x, y) { return circleHits(x, y, 0.27); }
+  function hits(x, y) {
+    var life = myLife();
+    if (life && !life.hp && !life.downUntil) return x < 1 || y < 1 || x >= map.w - 1 || y >= map.h - 1;
+    return circleHits(x, y, 0.27);
+  }
   function minionHits(x, y) { return circleHits(x, y, 0.24); }
   function losClear(x0, y0, x1, y1) {
     var W = map.w, H = map.h;
@@ -646,6 +663,11 @@
   function goToTile(tx, ty) {
     var W = map.w, H = map.h, goals = [], r, x, y, i;
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
+    var life = myLife();
+    if (life && !life.hp && !life.downUntil) {
+      if (tx && ty && tx < W - 1 && ty < H - 1) setPath([ty * W + tx], null);
+      return;
+    }
     if (walkable(ty * W + tx)) goals.push(ty * W + tx);
     for (r = 1; r <= 3 && !goals.length; r++) {
       for (y = ty - r; y <= ty + r; y++) {
@@ -665,6 +687,7 @@
     var etx = Math.max(0, Math.min(W - 1, Math.floor(e.x)));
     var ety = Math.max(0, Math.min(map.h - 1, Math.floor(e.y)));
     var i = ety * W + etx;
+    if (e.type === 'exit' && rescue()) return setPath(findPath([i]), e);
     if (e.type === 'gate' && e.gate && !e.gate.open) goals.push(i);
     else if (walkable(i)) goals.push(i);
     for (var k = 0; k < 4; k++) {
@@ -706,8 +729,9 @@
     });
   }
   function useDash() {
-    if (state !== 'play' || UI.busy()) return false;
-    if (dashCd > 0) return false;
+    if (state !== 'play' || UI.busy() || inactive()) return false;
+    var life = myLife();
+    if (dashCd > 0 || (life && life.carrying)) return false;
     audioUnlock();
     dashT = DASH_DUR;
     dashCd = scaledDashMax();
@@ -719,7 +743,7 @@
     return true;
   }
   function useFlare() {
-    if (state !== 'play' || UI.busy()) return false;
+    if (state !== 'play' || UI.busy() || inactive()) return false;
     if (flareCd > 0) return false;
     audioUnlock();
     flareT = FLARE_DUR;
@@ -985,6 +1009,7 @@
     return 60;
   }
   var ENC = {
+    altar:  { icon: '🔮', title: '复活祭坛', need: 3, hearts: 0, tier: 'easy', kinds: ['en2zh', 'pic', 'zh2en'], winText: '点亮祭坛！', reward: '点继续，召回伙伴' },
     gem:    { icon: '💎', title: '单词宝石', need: 1, hearts: 0, tier: 'easy', kinds: ['en2zh', 'en2zh', 'zh2en', 'zh2en', 'pic', 'listen'], winText: '宝石到手！', reward: '', quickWin: true },
     chest:  { icon: '📦', title: '宝箱', need: 2, hearts: 3, tier: 'normal', kinds: ['spell', 'spell', 'en2zh', 'zh2en'], winText: '宝箱打开了！', reward: '获得 2 颗宝石和 1 张提示卡' },
     minion: { icon: '🕵️', title: '怪盗小兵', need: 3, hearts: 3, tier: 'hard', kinds: ['spell', 'en2zh', 'listen', 'zh2en', 'fill', 'pic'], winText: '小兵逃跑了！', reward: '路让开了，继续前进吧' },
@@ -1013,6 +1038,8 @@
     }
     if (kind === 'chest' && e.golden) reward = '✨ 黄金宝箱！+3💎 +2💡';
     var coopBoss = !!(isMp() && kind === 'boss');
+    if (rescue() && kind === 'chest') reward += '，并恢复 2 心';
+    if (kind === 'altar') title += ' · ' + e.name;
     var lk = lockKey(e);
     if (kind === 'boss') {
       inBossQuiz = true;
@@ -1033,7 +1060,8 @@
       ? (mpBossInfo && mpBossInfo.bossPhase ? mpBossInfo.bossPhase : mpBossPhase)
       : spBossPhase;
     UI.encounter({
-      icon: icon, title: title, need: need, hearts: c.hearts, kinds: c.kinds, boss: c.boss,
+      icon: icon, title: title, need: need, hearts: rescue() ? 0 : c.hearts, kinds: c.kinds, boss: c.boss,
+      combat: !!rescue() && (kind === 'minion' || kind === 'boss'),
       tier: tier,
       ambush: !!ambush,
       quickWin: !!c.quickWin,
@@ -1105,9 +1133,11 @@
     if (locking) return;
     locking = true;
     path = null; goal = null;
-    Net.tryLock(lk, kind).then(function (res) {
+    if (kind === 'boss' && rescue()) Net.sendMove(movePayload(false), true);
+    var caught = !!rescue() && kind === 'minion' && e.chasing && !ambush;
+    Net.tryLock(lk, kind, caught || undefined).then(function (res) {
       locking = false;
-      if (state !== 'play') {
+      if (state !== 'play' || inactive()) {
         if (res && res.ok) Net.unlock(lk);
         return;
       }
@@ -1209,8 +1239,64 @@
     refreshObjective();
   }
   var PATIENT_LINES = ['I feel scared!', 'Where is my cap?', 'Thank you!', 'Be careful!'];
+  function rescueTarget() {
+    var r = rescue(), closest = null, ghost = null;
+    for (var id in peers) {
+      var p = peers[id], life = r.lives[id];
+      if (!life || life.hp || life.carriedBy || p.offline) continue;
+      if (life.downUntil) {
+        if (Object.values(r.lives).some(function (l) { return l.aid && l.aid.id === id; })) continue;
+        if (!closest || dist(p) < dist(closest)) closest = p;
+      } else if (!ghost && r.left && !entityLocks['altar:' + id]) ghost = p;
+    }
+    if (closest) return { peer: closest, point: closest, action: '救援', icon: '🆘' };
+    if (ghost) return { peer: ghost, point: map.start, action: '复活', icon: '🔮' };
+    return null;
+  }
+
+  function carry() {
+    var life = myLife();
+    if (state !== 'play' || !life || inactive() || life.aid || locking) return;
+    var t = rescueTarget();
+    if (!life.carrying && (!t || t.point === map.start || dist(t.point) > 1.55)) return;
+    path = null; goal = null;
+    Net.sendMove(movePayload(false), true);
+    Net.send(life.carrying ? { type: 'drop' } : { type: 'carry', targetId: t.peer.id });
+  }
+
+  function interact() {
+    if (state !== 'play') return;
+    var life = myLife();
+    if (life && !life.hp) {
+      Net.sendPing(player.x, player.y, zoneNow, '🆘', life.downUntil ? '快来救我' : '请去出生点复活我');
+      return;
+    }
+    if (inactive() || (life && life.aid)) return;
+    if (life && life.carrying) {
+      carry();
+      Net.send({ type: 'aid', targetId: life.carrying });
+      return;
+    }
+    var t = life && rescueTarget();
+    if (t && dist(t.point) <= 1.55) {
+      path = null; goal = null;
+      Net.sendMove(movePayload(false), true);
+      if (t.point === map.start) encounter({ id: 'altar:' + t.peer.id, type: 'altar', name: t.peer.name }, 'altar');
+      else Net.send({ type: 'aid', targetId: t.peer.id });
+      return;
+    }
+    trigger(nearest(), false);
+  }
+
   function trigger(e, isAuto) {
-    if (!e || state !== 'play') return;
+    if (!e || state !== 'play' || inactive() || dodging()) return;
+    var life = myLife();
+    if (life && (life.aid || life.carrying) && e.type !== 'minion') return;
+    if (life && isAuto && e.type !== 'minion' && e.type !== 'exit') {
+      var target = rescueTarget();
+      if (target && dist(target.point) <= 1.55) return;
+      if (e.type === 'boss' && life.protectedUntil > Net.serverNow()) return;
+    }
     if (isAuto && leaveCool[e.id] && T < leaveCool[e.id]) return;
     var t = e.type;
     if (t === 'powerup') { collectPowerup(e); return; }
@@ -1250,7 +1336,13 @@
     }
     if (t === 'exit') {
       if (!e.open) return;
-      if (isMp()) Net.triggerExit();
+      if (isMp()) {
+        if (life) {
+          leaveCool[e.id] = T + 0.6;
+          Net.sendMove(movePayload(false), true);
+        }
+        Net.triggerExit();
+      }
       else finish();
       return;
     }
@@ -1366,12 +1458,55 @@
       var t = scanTargets();
       if (t) { icon = t.icon; tx = t.x; ty = t.y; on = true; }
     }
+    var r = rescue(), life = myLife(), action = '', urgent = false, danger = false, canCarry = false;
+    if (life) {
+      var tRes = rescueTarget(), now = Net.serverNow();
+      if (!life.hp) {
+        on = false;
+        action = '求救';
+        text = life.downUntil ? (touch ? '爬向同伴，点右下角求救' : '爬向同伴，按 E 求救') :
+          (r.left ? '👻 可穿墙探路，等伙伴在出生点复活你' : '👻 复活已用完，帮队友探路吧');
+        if (life.carriedBy) text = '🛟 队友正背着你 · 倒计时继续';
+      } else if (life.safe) {
+        on = false;
+        text = '已到出口，离开安全区可折返救人';
+      } else if (life.carrying) {
+        on = false;
+        action = '救援';
+        text = touch ? '🛟 背人中 · 减速 30%' : '🛟 减速 30% · R 放下 · E 就地救援';
+      } else if (life.aid) {
+        text = '🩹 留在身旁 · ' + Math.max(0, (life.aid.until - now) / 1000).toFixed(1) + ' 秒';
+        action = '救援中';
+        on = false;
+      } else if (tRes) {
+        var nearby = dist(tRes.point) <= 1.55;
+        tx = tRes.point.x; ty = tRes.point.y; on = !nearby; icon = tRes.icon;
+        var prompt = nearby ? (touch ? '点右下角' : '按 E ') : (icon === '🔮' ? '回出生点' : '赶去');
+        text = icon + ' ' + prompt + tRes.action + ' ' + tRes.peer.name;
+        canCarry = nearby && tRes.point !== map.start;
+        if (canCarry) text = touch ? '🆘 点救援或背起伙伴' : '🆘 E 救援 · R 背起 ' + tRes.peer.name;
+        if (nearby) action = tRes.action;
+      }
+      if (life.hp && dodging()) {
+        danger = inBlast(r.attack);
+        text = (r.attack.kind === 'shock' ? '冲击波' : '点名') + (danger ? ' · 快出红圈！' : ' · 圈外安全') +
+          (r.attack.follow ? ' 还有一波' : '');
+        on = false;
+      }
+      UI.peers(peerList, Net.selfId, mpMode());
+    }
     obj.text = text; obj.icon = icon; obj.tx = tx; obj.ty = ty; obj.on = on;
     var gText = isMp() && mpMode() === 'versus'
       ? ('💎 我的 ' + myGems + ' · 总 ' + gems + '/' + need)
       : ('💎 ' + gems + '/' + need);
     var rText = isMp() && Net.room ? ('👥 ' + Net.room.code + ' · ' + (mpMode() === 'versus' ? '竞速' : '合作')) : null;
+    if (r) {
+      var remaining = Math.max(0, Math.ceil((r.deadline - now) / 1000));
+      urgent = !!r.deadline && remaining <= 30;
+      rText = (r.deadline ? '🚪 撤离 ' + remaining + '秒' : '🛟 营救') + ' · 🔮×' + r.left;
+    }
     UI.hud({
+      life: life, action: action, urgent: urgent, danger: danger, canCarry: canCarry,
       gems: gems,
       gemsText: gText,
       hints: hints,
@@ -1457,7 +1592,8 @@
     for (var gid in map.gates) map.gates[gid].open = (w.gates || []).indexOf(gid) >= 0;
     exitEnt().open = !!w.exitOpen;
     gems = w.gems || 0;
-    if (mpMode() === 'coop') hints = w.hints || 0;
+    if (mpMode() !== 'versus') hints = w.hints || 0;
+    if (w.rescue) shieldCount = myLife().shield;
     if (w.bossHp != null) mpBossHp = w.bossHp;
     if (w.bossMaxHp != null) mpBossMaxHp = w.bossMaxHp;
     if (w.bossPhase != null) mpBossPhase = w.bossPhase;
@@ -1589,7 +1725,7 @@
       UI.hideTitle(true);
       var mLabel = mutatorName(mut);
       UI.banner(map.levelName + (map.levelId === 'random' ? ' #' + map.seed : '') +
-        (mLabel ? ' · ' + mLabel : '') + ' · ' + (rcfg.mode === 'versus' ? '竞速夺宝' : '合作探险'));
+        (mLabel ? ' · ' + mLabel : '') + ' · ' + (rcfg.mode === 'versus' ? '竞速夺宝' : rcfg.mode === 'rescue' ? '生死营救' : '合作探险'));
       refreshObjective();
       syncSkillsUI();
       startOnboardingIfNeeded();
@@ -1602,9 +1738,70 @@
     bubbles.push({ pid: pid || null, x: x, y: y, text: text, t: 0, ttl: ttl || 3.2 });
   }
 
+  function syncRescue(msg) {
+    var before = rescue(), r = msg.rescue, id = Net.selfId;
+    Net.room.world.rescue = r;
+    var life = r.lives[id], prev = before.lives[id];
+    shieldCount = life.shield;
+    if (life.carrying) dashT = 0;
+    if (prev.carriedBy !== life.carriedBy) {
+      path = null; goal = null; keys = {}; clearJoy();
+      player.moving = false; player.vx = player.vy = 0;
+    }
+    if (before.attack && (!r.attack || before.attack.at !== r.attack.at)) {
+      before.attack.marks.forEach(function (m) { burst(m.x, m.y, 3); });
+      if (dist(bossEnt()) <= 6) {
+        sfx('hit');
+        if (life.hp && !r.attack && !life.carrying && !life.aid) UI.toast('靠近怪盗继续答题');
+      }
+    }
+    if (r.attack && (!before.attack || before.attack.at !== r.attack.at) && (inBossQuiz || dodging())) {
+      if (inBossQuiz) {
+        UI.pauseBoss();
+        state = 'play'; inBossQuiz = false;
+      }
+      sfx('alert');
+    }
+    if (life.shield < prev.shield && state !== 'quiz') addFloat(player.x, player.y, '🛡 抵挡！', '#82eaff', 1.2);
+    if (life.hp < prev.hp) {
+      addFloat(player.x, player.y, '−1 ❤️', '#ff7888', 1.2);
+      addShake(7);
+    }
+    if (!life.hp && prev.hp) {
+      UI.forceCloseQuiz();
+      state = 'play'; inBossQuiz = false;
+      path = null; goal = null; keys = {}; clearJoy();
+      dashT = flareT = 0; combo = 0;
+      Net.sendPing(player.x, player.y, zoneNow, '🆘', '我倒下了！');
+    }
+    if (msg.respawnId === id) {
+      player.x = map.start.x; player.y = map.start.y;
+      path = null; goal = null;
+      Net.sendMove(movePayload(false), true);
+    }
+    if (life.hp > prev.hp) {
+      addFloat(player.x, player.y, '❤️ +' + (life.hp - prev.hp), '#76ffd0', 1.5);
+      burst(player.x, player.y, 0);
+    }
+    peerList.forEach(function (p) {
+      var a = before.lives[p.id], b = r.lives[p.id];
+      if (!a || !b) return;
+      if (a.hp && !b.hp) UI.banner('🆘 ' + p.name + ' 倒地了！');
+      else if (!a.hp && b.hp) { sfx('powerup'); UI.banner('💗 ' + p.name + ' 获救！保护 3 秒'); }
+      else if (a.downUntil && !b.downUntil) UI.banner('👻 ' + p.name + (r.left ? ' 需要祭坛复活' : ' 变成了幽灵'));
+      else if (!a.safe && b.safe) UI.toast('🚪 ' + p.name + ' 已到出口');
+    });
+    UI.refreshLife();
+    refreshObjective();
+  }
+
   function onNetMessage(msg) {
     if (!msg) return;
     if (msg.type === '_reconnecting') {
+      if (mpActive && state === 'quiz') {
+        UI.forceCloseQuiz();
+        state = 'play'; inBossQuiz = false;
+      }
       var attempt = msg.attempt || 1, maxA = msg.maxAttempts || 1;
       if (UI.reconnectBanner) UI.reconnectBanner('📡 网络波动，正在自动重连（' + attempt + '/' + maxA + '）…');
       return;
@@ -1665,12 +1862,18 @@
       var r = msg.room;
       if (r.phase === 'playing') {
         if (msg.reconnected && mpActive && map && player) {
+          if (r.world.rescue && r.world.rescue.lives[Net.selfId].hp) {
+            player.x = Net.self().x; player.y = Net.self().y;
+            path = null; goal = null;
+          }
           syncPeersFromRoom(r);
           applyRemoteWorld(r.world);
           syncMinionPatrolClock(r);
         } else {
           startMultiplayerMatch(r);
         }
+      } else if (r.phase === 'finished' && r.world.rescue && msg.reconnected) {
+        mpActive = true;
       } else {
         mpActive = false;
         UI.showMpLobby(r, Net.selfId);
@@ -1707,7 +1910,12 @@
     }
     if (!mpActive) return;
 
-    if (msg.type === 'player_move') {
+    if (msg.type === 'rescue_state') {
+      syncRescue(msg);
+    } else if (msg.type === 'player_move') {
+      if (msg.id === Net.selfId && myLife() && myLife().carriedBy) {
+        player.x = msg.x; player.y = msg.y; zoneNow = msg.zone;
+      }
       var pr = peers[msg.id];
       if (pr) {
         pr.tx = msg.x; pr.ty = msg.y;
@@ -1813,7 +2021,7 @@
     } else if (msg.type === 'stats_update') {
       applyPeerStats(msg.players);
     } else if (msg.type === 'hints_update') {
-      if (mpMode() === 'coop') {
+      if (mpMode() !== 'versus') {
         hints = msg.hints || 0;
         refreshObjective();
       }
@@ -1850,7 +2058,7 @@
         rebuild();
         sfx('win');
         addShake(9);
-        UI.banner('怪盗被抓住了！快回门厅出口！');
+        UI.banner(rescue() ? '🚨 120 秒内全员赶到门厅出口！' : '怪盗被抓住了！快回门厅出口！');
         setMusicMode('escape');
       } else if (!msg.phaseChanged && msg.byId !== Net.selfId) {
         sfx(msg.crit ? 'crit' : 'hit');
@@ -1910,13 +2118,15 @@
       }
       refreshObjective();
     } else if (msg.type === 'game_win') {
+      if (msg.outcome && state === 'win') return;
       UI.forceCloseQuiz();
       if (UI.onboard) UI.onboard('');
       inBossQuiz = false;
       state = 'win';
       keys = {};
       clearJoy();
-      sfx('win');
+      var success = !msg.outcome || msg.outcome === 'all';
+      sfx(success ? 'win' : 'bad');
       setMusicMode('title');
       var sec = msg.elapsedSec || Math.max(1, Math.round(clock));
       var mm = Math.floor(sec / 60), ss = sec % 60;
@@ -1938,7 +2148,7 @@
             maxCombo: myMaxCombo,
             bossHits: myBossHits,
             isMp: true,
-            win: true
+            win: success
           })
         : { grade: 'A', gradeTitle: '金牌侦探', newMedals: [] };
       if (evalRes.newMedals && evalRes.newMedals.length) {
@@ -1948,7 +2158,15 @@
       var headline = msg.mode === 'versus' && winner
         ? ('🏆 竞速结束！MVP：' + winner.name + '（' + winner.gems + ' 宝石 · ' + winner.bossHits + ' 击）')
         : ('🎉 ' + msg.byName + ' 打开逃生出口，侦探小队全员脱险！');
+      var title;
+      if (msg.outcome) {
+        var escaped = msg.leaderboard.filter(function (row) { return row.safe; }).length;
+        title = success ? '🏆 一个都不能少！' : (msg.outcome === 'wipe' ? '💔 小队全员倒地' : (escaped ? '⏳ 部分队员撤离' : '⏳ 撤离超时'));
+        headline = '🛟 成功撤离 ' + escaped + '/' + msg.leaderboard.length + ' 人 · ' +
+          (success ? '全员平安，营救成功！' : '这次没能一起逃出，再试一次吧！');
+      }
       UI.openWin({
+        title: title,
         headline: headline,
         time: mm + '分' + (ss < 10 ? '0' : '') + ss + '秒',
         gems: msg.teamGems != null ? msg.teamGems : gems,
@@ -1960,7 +2178,7 @@
         leaderboard: msg.leaderboard,
         selfId: Net.selfId,
         isHost: Net.isHost(),
-        grade: evalRes.grade,
+        grade: success ? evalRes.grade : null,
         gradeTitle: evalRes.gradeTitle,
         newMedals: evalRes.newMedals || [],
         maxCombo: myMaxCombo,
@@ -2004,6 +2222,8 @@
   }
 
   function currentSpeed() {
+    var life = myLife();
+    if (life && !life.hp) return life.downUntil ? 1.15 : 4.8;
     var sp = 3.9;
     var meta = map && map.mutatorMeta;
     if (meta && typeof meta.speedScale === 'number' && isFinite(meta.speedScale)) sp *= meta.speedScale;
@@ -2012,7 +2232,7 @@
     if (combo >= 3) sp *= 1.12;
     if (moraleT > 0) sp *= 1.15;
     if (sp > 7.4) sp = 7.4;
-    return sp;
+    return life && life.carrying ? sp * 0.7 : sp;
   }
 
   /* 转角顺滑辅助：单轴被门框/家具角挡住时，向 ±0.35 格内的空隙中心轻柔侧滑 */
@@ -2039,13 +2259,14 @@
   }
 
   function update(dt) {
+    if (mpActive && !isMp()) return;
     var maxSp = currentSpeed();
     var n = Math.max(1, Math.ceil(dt * Math.max(maxSp, 4) / 0.14)), h = dt / n;
     for (var s = 0; s < n && state === 'play'; s++) step(h);
   }
 
   function step(dt) {
-    var W = map.w, dir = inputDir(), vx = 0, vy = 0, i;
+    var W = map.w, dir = inputDir(), vx = 0, vy = 0, i, life = myLife();
     clock += dt;
 
     /* 技能与增益计时 */
@@ -2062,6 +2283,13 @@
     if (portalCool > 0) portalCool = Math.max(0, portalCool - dt);
     if (camGlideT > 0) camGlideT = Math.max(0, camGlideT - dt);
     if (gate8Sent && gate8SentAt && T >= gate8SentAt) gate8Sent = false;
+    skillUiT -= dt;
+    if (skillUiT <= 0) { skillUiT = 0.1; syncSkillsUI(); }
+    if (life && life.carriedBy) {
+      objT -= dt;
+      if (objT <= 0) { objT = 0.25; refreshObjective(); }
+      return;
+    }
 
     if (goal && goal.type === 'minion') {
       if (goal.beaten || !canUse(goal)) {
@@ -2171,8 +2399,31 @@
       Net.sendMove(movePayload(player.moving), !moved && wasMoving);
     }
 
+    if (inactive()) {
+      objT -= dt;
+      if (objT <= 0) { objT = 0.25; refreshObjective(); }
+      return;
+    }
+
     /* 更新动态巡逻小兵 */
     updateMinions(dt);
+    var zi = map.zoneOf[Math.floor(player.y) * W + Math.floor(player.x)];
+    if (zi >= 0 && zi !== zoneNow) {
+      zoneNow = zi;
+      UI.banner(map.zones[zi].name);
+    }
+    if (life && (life.aid || life.carrying || dodging())) {
+      objT -= dt;
+      if (objT <= 0) { objT = 0.1; refreshObjective(); }
+      if (dodging()) return;
+      for (i = 0; i < ents.length; i++) {
+        var enemy = ents[i];
+        if (enemy.type === 'minion' && !enemy.beaten && enemy.chasing && dist(enemy) < 0.92) {
+          trigger(enemy, true); break;
+        }
+      }
+      return;
+    }
 
     /* 自动拾取道具 & 踩踏传送阵 */
     for (i = 0; i < ents.length; i++) {
@@ -2226,12 +2477,6 @@
     for (i = 0; i < ents.length; i++) if (ents[i].talk > 0) ents[i].talk -= dt;
     if (moodT > 0) { moodT -= dt; if (moodT <= 0) player.mood = ''; }
 
-    var zi = map.zoneOf[Math.floor(player.y) * W + Math.floor(player.x)];
-    if (zi >= 0 && zi !== zoneNow) {
-      zoneNow = zi;
-      UI.banner(map.zones[zi].name);
-    }
-
     if (onboardStep === 3) {
       onboardStep3T += dt;
       if (onboardStep3T >= 14) advanceOnboard('timeout');
@@ -2239,8 +2484,6 @@
 
     objT -= dt;
     if (objT <= 0) { objT = 0.5; refreshObjective(); }
-    skillUiT -= dt;
-    if (skillUiT <= 0) { skillUiT = 0.1; syncSkillsUI(); }
   }
 
   function updatePeers(dt) {
@@ -2469,7 +2712,39 @@
     S.text(g, label, x + 5, y0 + h / 2 + 0.5, { size: 12, color: EG.INK });
     g.restore();
   }
+  function drawRescuePlayer(life, p, x, y) {
+    if (!life) return false;
+    if (life.carriedBy) return true;
+    if (life.hp) {
+      if (life.protectedUntil > Net.serverNow()) A.drawAura(g, x, y, 'shield', T);
+      if (life.carrying) {
+        var rider = life.carrying === Net.selfId ? player : peers[life.carrying];
+        if (rider) {
+          var side = p.flip ? 1 : -1, skin = Net.skinOf(rider.skin);
+          g.save();
+          g.translate(x + side * 14, y - 26 - (p.moving ? Math.abs(Math.sin(p.walk)) * 3 : 0));
+          g.rotate(side * 0.56);
+          A.drawEgg(g, 0, 0, { scale: 0.74, seed: 7, hat: 'detective', shadow: false,
+            body: skin.body, scarf: skin.scarf, foot: skin.foot, mood: 'sad', blink: true });
+          g.restore();
+        }
+      }
+      return false;
+    }
+    var down = life.downUntil, sk = Net.skinOf(p.skin);
+    g.save();
+    g.translate(x, y - (down ? 8 : 22 + Math.sin(T * 3) * 5));
+    if (down) g.rotate(-1.1);
+    else g.globalAlpha = 0.5;
+    A.drawEgg(g, 0, 0, { scale: 0.85, seed: 7, boil: Math.floor(T * 5), hat: 'detective',
+      body: sk.body, scarf: sk.scarf, foot: sk.foot, mood: 'sad', blink: !!down, walk: 0 });
+    g.restore();
+    var status = down ? '🆘 ' + Math.max(0, Math.ceil((down - Net.serverNow()) / 1000)) + '秒' : '👻';
+    drawNameTag(x, y - (down ? 46 : 76), p.name, p.skin, status);
+    return true;
+  }
   function drawPlayer(px, py) {
+    if (drawRescuePlayer(myLife(), player, px, py)) return;
     if (combo >= 3 && A.drawAura) A.drawAura(g, px, py, 'fever', T);
     var sk = Net ? Net.skinOf(player.skin) : { body: '#ffd95a', scarf: '#e8705a', pack: '#b07a4a', foot: '#e0a53a' };
     A.drawEgg(g, px, py - (player.moving ? Math.abs(Math.sin(player.walk)) * 2.5 : 0), {
@@ -2479,9 +2754,11 @@
       blink: (T % 3.1) < 0.12, mood: player.mood
     });
     if (shieldCount > 0 && A.drawAura) A.drawAura(g, px, py, 'shield', T);
-    if (isMp() && player.name) drawNameTag(px, py - 58, player.name, player.skin, '');
+    if (isMp() && player.name) drawNameTag(px, py - 58, player.name, player.skin, myLife() && myLife().carrying ? '🛟' : '');
   }
   function drawPeer(p, px, py) {
+    var r = rescue();
+    if (r && drawRescuePlayer(r.lives[p.id], p, px, py)) return;
     var bf = p.buffs || {};
     if (bf.fever && A.drawAura) A.drawAura(g, px, py, 'fever', T);
     var sk = Net ? Net.skinOf(p.skin) : { body: '#6fd4c4', scarf: '#f2b84b', pack: '#588c82', foot: '#4aa89a' };
@@ -2497,6 +2774,7 @@
       if (p._bootN % 4 === 0) spawnTrail(p.x, p.y, true);
     }
     var tag = p.offline ? '离线' : (p.statusText || (p.status === 'boss' ? '🎩' : (p.status === 'quiz' ? '💭' : '')));
+    if (r && r.lives[p.id] && r.lives[p.id].carrying) tag = '🛟';
     drawNameTag(px, py - 58, p.name, p.skin, tag);
   }
   function drawSprites(vx0, vy0, vx1, vy1) {
@@ -2701,11 +2979,44 @@
       g.restore();
     }
   }
+  function drawAttack(attack) {
+    var remaining = Math.max(0, attack.at - Net.serverNow());
+    var scale = attack.radius * Math.SQRT1_2;
+    var progress = Math.max(0, 1 - remaining / attack.duration);
+    g.save();
+    attack.marks.forEach(function (mark) {
+      var q = WP(mark.x, mark.y);
+      g.beginPath();
+      g.ellipse(q[0], q[1], TW * scale, TH * scale, 0, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(255,16,48,0.46)'; g.fill();
+      g.strokeStyle = '#e31935'; g.lineWidth = 7; g.stroke();
+      g.strokeStyle = '#fff1bc'; g.lineWidth = 2.5; g.stroke();
+      g.beginPath();
+      g.ellipse(q[0], q[1], TW * scale * progress, TH * scale * progress, 0, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(255,51,34,0.32)'; g.fill();
+      g.strokeStyle = '#ff704c'; g.lineWidth = 3; g.stroke();
+    });
+    g.restore();
+  }
   function drawWorldUI() {
     var i;
     drawTreasureGlints();
     drawGate8Badge();
     drawPortalRings();
+    var r = rescue();
+    if (r && r.attack && myLife().hp && dodging()) {
+      var pos = WP(player.x, player.y);
+      bubble(g, pos[0], pos[1] - 88, (inBlast(r.attack) ? '⚠ 快跑！' : '✓ 安全 ') +
+        Math.max(0, (r.attack.at - Net.serverNow()) / 1000).toFixed(1) + 's', 1);
+    }
+    if (r && r.left && Object.values(r.lives).some(function (l) { return !l.hp && !l.downUntil; })) {
+      var altar = WP(map.start.x, map.start.y);
+      g.save();
+      g.strokeStyle = '#d2aeff'; g.lineWidth = 4;
+      g.beginPath(); g.ellipse(altar[0], altar[1], 44 + Math.sin(T * 4) * 4, 21, 0, 0, Math.PI * 2); g.stroke();
+      g.restore();
+      bubble(g, altar[0], altar[1] - 96, '🔮 复活祭坛 · ' + r.left, 1);
+    }
     for (i = 0; i < sparks.length; i++) {
       var s = sparks[i];
       g.globalAlpha = Math.max(0, s.life / s.max);
@@ -2758,7 +3069,7 @@
       S.text(g, f.text, f.x, f.y, { size: 16, color: f.col, stroke: EG.INK, strokeWidth: 4.5 });
       g.restore();
     }
-    var n = state === 'play' ? nearest() : null;
+    var n = state === 'play' && !inactive() ? nearest() : null;
     if (n && (n.type === 'gate' || n.type === 'chest' || n.type === 'patient' || n.type === 'sign' || n.type === 'portal')) {
       var nlk = lockKey(n);
       if (!(isMp() && entityLocks[nlk] && entityLocks[nlk].playerId !== Net.selfId)) {
@@ -2892,6 +3203,8 @@
     drawGround(vx0, vy0, vx1, vy1);
     fog.draw(g);
     drawFloorOverlays(vx0, vy0, vx1, vy1);
+    var r = rescue();
+    if (r && r.attack) drawAttack(r.attack);
     drawSprites(vx0, vy0, vx1, vy1);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     collectLights(vx0, vy0, vx1, vy1, shx, shy);
@@ -3038,11 +3351,12 @@
     if (isMp()) {
       for (var pid in peers) {
         var prp = peers[pid], sk = Net.skinOf(prp.skin);
-        c.fillStyle = sk.dot || sk.body;
+        var r = rescue(), down = r && r.lives[pid] && r.lives[pid].downUntil;
+        c.fillStyle = down ? '#ff3549' : sk.dot || sk.body;
         c.strokeStyle = '#2b2238';
         c.lineWidth = 1.6;
         c.beginPath();
-        c.arc(ox + (prp.x - prp.y) * k, oy + (prp.x + prp.y) * k / 2, 4.6, 0, 6.2832);
+        c.arc(ox + (prp.x - prp.y) * k, oy + (prp.x + prp.y) * k / 2, down ? 7 + 2 * Math.sin(T * 6) : 4.6, 0, 6.2832);
         c.fill();
         c.stroke();
       }
@@ -3244,8 +3558,8 @@
         }
       } else {
         runWrong++;
-        if (shieldCount > 0 && qcfg && qcfg.hearts > 0) {
-          shieldCount--;
+        if (shieldCount > 0 && qcfg && (qcfg.hearts > 0 || (qcfg.combat && myLife().protectedUntil <= Net.serverNow()))) {
+          if (!qcfg.combat) shieldCount--;
           shieldSaved = true;
           sfx('shieldBreak');
           addShake(6);
@@ -3295,6 +3609,7 @@
       if (Net && Net.isHost && Net.isHost()) Net.updateRoom({ locked: !!locked });
     },
     useDash: useDash,
+    carry: carry,
     useFlare: useFlare,
     modal: function (open) {
       if (open) {
@@ -3379,7 +3694,7 @@
         Net.updateRoom({ books: Q.books.slice() });
       }
     },
-    act: function () { audioUnlock(); trigger(nearest(), false); },
+    act: function () { audioUnlock(); interact(); },
     sendEmote: function (icon, text) {
       if (!isMp()) return;
       audioUnlock();
@@ -3561,7 +3876,7 @@
     renderMs += performance.now() - r0;
     frameN++;
     frameMs += performance.now() - f0;
-    if (state === 'play' && !isMp()) {
+    if (state === 'play' && !mpActive) {
       saveT += dt;
       if (saveT > 6) { saveT = 0; writeSave(); }
     }
@@ -3595,6 +3910,11 @@
   }
   function click(sx, sy) {
     var wx = (sx - vw / 2) / zoom + cam.x, wy = (sy - vh / 2) / zoom + cam.y;
+    if (inactive()) {
+      var tile = toTile(wx, wy);
+      goToTile(Math.floor(tile[0]), Math.floor(tile[1]));
+      return;
+    }
     var best = null, bd = 1e9;
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
@@ -3617,7 +3937,8 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       var k = e.code || e.key;
       if (state !== 'play' || UI.busy()) return;
-      if (k === 'Space' || k === 'Enter' || k === 'KeyE') { trigger(nearest(), false); e.preventDefault(); return; }
+      if (k === 'Space' || k === 'Enter' || k === 'KeyE') { if (!e.repeat) interact(); e.preventDefault(); return; }
+      if (k === 'KeyR' && rescue()) { if (!e.repeat) carry(); e.preventDefault(); return; }
       if (k === 'ShiftLeft' || k === 'ShiftRight' || e.key === 'Shift') { useDash(); return; }
       if (k === 'KeyQ') { useFlare(); e.preventDefault(); return; }
       keys[k] = true;

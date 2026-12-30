@@ -620,7 +620,7 @@
     });
   };
   Net.sendStatus = function (status, text) { return Net.send({ type: 'status', status: status, text: text || '' }); };
-  Net.tryLock = function (entityId, kind) { return request({ type: 'try_lock', entityId: entityId, kind: kind }); };
+  Net.tryLock = function (entityId, kind, caught) { return request({ type: 'try_lock', entityId: entityId, kind: kind, caught: caught }); };
   Net.unlock = function (entityId) { return Net.send({ type: 'unlock', entityId: entityId }); };
   Net.sendAnswerStat = function (ok, combo) {
     var msg = { type: 'answer_stat', ok: !!ok };

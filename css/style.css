@@ -518,6 +518,12 @@ textarea{width:100%;border:2.5px solid var(--ink);border-radius:12px 9px 13px 8p
 .peer-chip{display:flex;align-items:center;gap:5px;background:rgba(251,245,230,.92);border:2px solid var(--ink);border-radius:12px 9px 13px 8px;
   padding:4px 7px 4px 9px;font-size:13.5px;font-weight:bold;box-shadow:2px 2px 0 rgba(15,10,35,.35);pointer-events:auto}
 .peer-chip.me{background:#fff8db}
+.peer-chip.danger,#hud-room.urgent{background:#ffe0d8;color:#942332;border-color:#ad3943}
+#hud-obj.danger{background:#a52d3f;color:#fff7db;border-color:#ffd58e}
+#btn-carry{background:#a9f1d7}
+#mp-rescue{background:#fff0d2;border-left:4px solid #cb5443;padding:6px 10px;font-size:14px;line-height:1.45}
+#btn-act.rescue{display:block;background:#a9f1d7}
+body:not(.touch) #btn-act.rescue{bottom:108px}
 .peer-chip.offline{opacity:.55}
 .peer-chip.offline .peer-cheer{display:none}
 .peer-dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--ink);flex:none}
@@ -712,10 +718,24 @@ textarea{width:100%;border:2.5px solid var(--ink);border-radius:12px 9px 13px 8p
   .act{width:66px;height:66px;font-size:16px;right:calc(12px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom))}
   .onboard-tip{bottom:auto;top:calc(46px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));
     transform:none;animation:none;width:max-content;max-width:min(240px,40vw);font-size:13px;padding:5px 11px}
+  .peers.rescue+.onboard-tip{top:auto;bottom:12px;left:calc(50% - 58px);transform:translateX(-50%);max-width:min(38vw,calc(100vw - 412px))}
+  .peers.rescue{top:calc(94px + env(safe-area-inset-top));gap:3px}
+  .peers.rescue .peer-chip{padding:2px 6px;font-size:12px}
   .emote-bar{left:auto;right:calc(56px + env(safe-area-inset-right));bottom:auto;top:calc(46px + env(safe-area-inset-top));
     transform:none;max-width:min(260px,36vw);justify-content:flex-end;flex-direction:row}
   .toast{top:auto;bottom:calc(78px + env(safe-area-inset-bottom));font-size:15px}
   .medal-grid{grid-template-columns:repeat(4,1fr);gap:7px}
   .medal-card{padding:7px 6px}
   .m-ico{font-size:24px}
+}
+@media (max-height:520px) and (max-width:850px){
+  .hud.rescue>div{gap:4px}
+  .hud.rescue .hud-l{max-width:31vw}
+  .hud.rescue .hud-c{order:0;flex:1}
+  .hud.rescue .ibtn{width:33px;height:33px;font-size:15px}
+  .hud.rescue .pill,.hud.rescue #hud-obj{font-size:14px;padding:4px 7px}
+}
+@media (max-width:640px) and (min-height:521px){
+  body.touch .hud.rescue:not(.hidden)~.toast{bottom:calc(164px + env(safe-area-inset-bottom))}
+  body.touch .peers.rescue+.onboard-tip{bottom:calc(216px + env(safe-area-inset-bottom))}
 }

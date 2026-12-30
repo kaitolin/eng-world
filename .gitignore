@@ -1,3 +1,6 @@
 # 单文件打包产物，不入库
 dist/
 video-create/
+
+# 本机部署说明，含服务器地址，不入库
+DEPLOY.local.md
